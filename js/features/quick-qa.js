@@ -42,7 +42,7 @@ function askPartner(){
     start('partner',pick(pool));
 }
 function maybeAuto(roundIds){
-    if(!ready()||!enabled()||window._companionSilentTrigger||!Array.isArray(roundIds)||!roundIds.length||pending())return;
+    if(!ready()||!enabled()||modal||window._companionSilentTrigger||!Array.isArray(roundIds)||!roundIds.length||pending())return;
     if(!messages.some(m=>m.sender==='user'&&m.type==='normal'&&roundIds.includes(m.id)))return;
     if(Math.random()<.10){const pool=bank().filter(valid);if(pool.length)start('partner',pick(pool));}
 }
@@ -54,7 +54,7 @@ function finish(m,state,answer,reason,at=Date.now()){
 function respond(id,action,index){
     if(!ready()||!enabled())return;
     const m=find(id);if(!m||m.qa.state!=='pending'||m.qa.direction!=='partner')return;
-    if(action==='answer'&&Number.isInteger(index)&&index>=0&&index<m.qa.options.length)finish(m,Date.now()>m.qa.deadline?'late':'answered',index);
+    if(action==='answer'&&Number.isInteger(index)&&index>=0&&index<m.qa.options.length)finish(m,Date.now()>=m.qa.deadline?'late':'answered',index);
     else if(action==='refuse')finish(m,'refused',null,'我不想回答这个问题');
     else if(action==='timeout'&&Date.now()>=m.qa.deadline)finish(m,'timeout');
 }
