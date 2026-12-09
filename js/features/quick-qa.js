@@ -123,7 +123,7 @@ function panel(title){
     modal.addEventListener('click',e=>{if(e.target===modal)close();});document.body.append(modal);return p;
 }
 function menu(){
-    if(!ready()){notify('聊天数据尚未加载');return;}
+    if(!ready()){notify('聊天数据尚未加载，请稍后再打开');return;}
     const p=panel('快问快答');
     const toggle=btn(enabled()?'关闭快问快答':'开启快问快答',()=>{setEnabled(!enabled());menu();},'qqa-secondary');p.append(toggle);
     const active=pending();
@@ -163,7 +163,13 @@ const style=node('style');style.textContent=`
 .qqa-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;}.qqa-timer{color:var(--accent-color,#b47a8b);font-variant-numeric:tabular-nums;font-size:13px;}.qqa-muted{font-size:11px;color:var(--text-secondary,#777);line-height:1.5;}.qqa-question{font-size:15px;font-weight:600;white-space:pre-wrap;}.qqa-btn{font:inherit;border:1px solid var(--border-color,#ddd);background:var(--primary-bg,#f7f7f7);color:var(--text-primary,#333);border-radius:9px;padding:8px 11px;cursor:pointer;white-space:normal;overflow-wrap:anywhere;}.qqa-btn:disabled{cursor:default;opacity:.55;}.qqa-option{text-align:left;width:100%;}.qqa-option:disabled{opacity:1;}.qqa-chosen{border:2px solid var(--accent-color,#b47a8b);font-weight:600;}.qqa-mark,.qqa-result{color:var(--accent-color,#b47a8b);font-weight:600;}.qqa-actions{display:flex;flex-wrap:wrap;gap:6px;}.qqa-foot{border-top:1px solid var(--border-color,#ddd);padding-top:6px;}.qqa-overlay{position:fixed;inset:0;background:rgba(0,0,0,.48);z-index:99999;display:flex;align-items:center;justify-content:center;padding:12px;}.qqa-panel{box-sizing:border-box;width:min(420px,100%);max-height:85dvh;overflow:auto;overscroll-behavior:contain;background:var(--secondary-bg,#fff);color:var(--text-primary,#333);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px;font-size:14px;}.qqa-primary{background:var(--accent-color,#b47a8b);color:#fff;border-color:transparent;}.qqa-secondary{font-size:12px;}.qqa-input{box-sizing:border-box;min-width:0;width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border-color,#ddd);background:var(--primary-bg,#fafafa);color:var(--text-primary,#333);font:inherit;}.qqa-field{display:flex;flex-direction:column;gap:5px;}.qqa-edit-options,.qqa-bank-list{display:flex;flex-direction:column;gap:7px;}.qqa-edit-row{display:flex;align-items:center;gap:6px;}.qqa-edit-row .qqa-input{flex:1;}.qqa-edit-row .qqa-btn{flex-shrink:0;font-size:11px;}.qqa-bank-item{display:flex;flex-direction:column;gap:6px;border:1px solid var(--border-color,#ddd);border-radius:10px;padding:10px;overflow-wrap:anywhere;}
 `;document.head.append(style);
 window.QuickQA={render,maybeAuto,open:menu,syncSwitch};
-if(window.MoreMenu)window.MoreMenu.registerItem('qa',{ready:true,action:menu});
+function registerMenu() {
+    if(window.MoreMenu && typeof window.MoreMenu.registerItem==='function') {
+        window.MoreMenu.registerItem('qa',{ready:true,action:menu});
+    }
+}
+try { registerMenu(); } catch(e) { console.warn('[快问快答] 菜单注册将在页面就绪后重试',e); }
+document.addEventListener('DOMContentLoaded',()=>{try{registerMenu();syncSwitch();}catch(e){console.warn('[快问快答] 菜单初始化',e);}});
 const sw=document.getElementById('quick-qa-toggle');if(sw){sw.addEventListener('click',()=>setEnabled(!enabled()));sw.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setEnabled(!enabled());}});}
 setInterval(()=>{try{tick();}catch(e){console.warn('[快问快答] tick',e);}},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
