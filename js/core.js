@@ -1220,6 +1220,12 @@ function createMessageFragment(msg, prevMsg, nextMsg, lastSenderRef) {
         return fragment;
     }
 
+    if (window.ListenTogether && ((msg.type === 'listen-together' && msg.listen) || (msg.type === 'listen-note' && msg.listenNote))) {
+        fragment.appendChild(window.ListenTogether.render(msg));
+        lastSenderRef.current = null;
+        return fragment;
+    }
+
     if (msg.type === 'quick-qa' && msg.qa && window.QuickQA) {
         fragment.appendChild(window.QuickQA.render(msg));
         lastSenderRef.current = null;
@@ -2810,6 +2816,9 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                             : null,
                         type: 'normal'
                     });
+                    if (i === 0 && window.ListenTogether) {
+                        try { window.ListenTogether.maybeAuto(roundCandidateIds); } catch (e) { console.warn('[一起听歌] 自动邀请已跳过',e); }
+                    }
                     if (i === 0 && window.QuickQA) {
                         try { window.QuickQA.maybeAuto(roundCandidateIds); } catch (e) { console.warn('[快问快答] 自动发起已跳过', e); }
                     }
