@@ -2862,6 +2862,9 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     });
 
     let currentIndex = 0;
+    let musicLoadToken = 0;
+    let musicLoading = false;
+    let musicWantsPlay = false;
     let isPlaying = false;
     let playMode = 'sequence';
     let editModeIndex = -1;
@@ -2876,31 +2879,42 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     }
 
     function loadSong(index, forcePlay) {
-        if (songs.length === 0) return;
+        if (!songs.length) return;
         if (index >= songs.length) index = 0;
         if (index < 0) index = songs.length - 1;
-
-        const song = songs[index];
+        currentIndex = index;
+        const song = songs[index], token = ++musicLoadToken;
+        musicWantsPlay = !!(forcePlay || isPlaying || musicWantsPlay);
+        musicLoading = true;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
         document.getElementById('music-title').innerText = song.title;
         document.getElementById('music-subtitle').innerText = song.sub;
-
-        const isCloud = window.CloudMedia && window.CloudMedia.isCloudRef && window.CloudMedia.isCloudRef(song.url);
-        if (isCloud) {
-            // 云端引用要先解析成真实可播放的地址，这一步是异步的——
-            // 不能像本地链接那样直接同步赋值给 audio.src
-            window.CloudMedia.fetchUrl(song.url).then((blobUrl) => {
-                audio.src = blobUrl;
-                if (forcePlay || isPlaying) {
-                    audio.play().then(() => _markPlaying(true)).catch(() => {});
-                }
-            }).catch((e) => {
-                showNotification('云端音频加载失败：' + (e && e.message || e), 'error');
-            });
-        } else if (song.url) {
-            audio.src = song.url;
-            if (forcePlay || isPlaying) {
-                audio.play().then(() => _markPlaying(true)).catch(() => {});
+        if (window.ListenTogether) window.ListenTogether.onTrackChange(song);
+        function applyUrl(url) {
+            if (token !== musicLoadToken) return;
+            musicLoading = false;
+            if (!url) {
+                musicWantsPlay = false;
+                _markPlaying(false);
+                showNotification('歌曲暂不可播放，请切换歌曲或检查解析服务', 'warning');
+                return;
             }
+            audio.src = url;
+            if (musicWantsPlay) {
+                audio.play().then(() => { if (token === musicLoadToken) _markPlaying(true); }).catch(() => {
+                    if (token === musicLoadToken) { musicWantsPlay = false; _markPlaying(false); showNotification('请点击播放，浏览器可能禁止自动播放', 'info'); }
+                });
+            }
+        }
+        const isCloud = window.CloudMedia && window.CloudMedia.isCloudRef && window.CloudMedia.isCloudRef(song.url);
+        if (song.source === 'netease' && song.neteaseId && window.ListenTogether) {
+            window.ListenTogether.refreshNetease(song).then(applyUrl).catch(() => applyUrl(null));
+        } else if (isCloud) {
+            window.CloudMedia.fetchUrl(song.url).then(applyUrl).catch(() => applyUrl(null));
+        } else {
+            applyUrl(song.url);
         }
         updatePlaylistHighlight();
     }
@@ -2910,15 +2924,24 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             showNotification('播放列表为空', 'warning');
             return;
         }
-        if (isPlaying) {
+        if (musicLoading) {
+            musicWantsPlay = !musicWantsPlay;
+            if (!musicWantsPlay) _markPlaying(false);
+            return;
+        }
+        if (!audio.paused) {
+            musicWantsPlay = false;
             audio.pause();
             _markPlaying(false);
         } else {
+            if (!audio.getAttribute('src')) { loadSong(currentIndex, true); return; }
+            musicWantsPlay = true;
             const playPromise = audio.play();
             if (playPromise !== undefined) {
                 playPromise.then(_ => {
                     _markPlaying(true);
                 }).catch(error => {
+                    musicWantsPlay = false;
                     console.error(error);
                     showNotification('播放失败，请检查网络或链接是否有效', 'error');
                 });
@@ -3021,6 +3044,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
 
         renderListContent(contentDiv);
 
+        const neteaseBtn=document.createElement('button');neteaseBtn.type='button';neteaseBtn.className='pl-icon-btn';neteaseBtn.title='网易云链接导入';neteaseBtn.textContent='云';neteaseBtn.onclick=e=>{e.stopPropagation();playlist.classList.remove('active');if(window.ListenTogether)window.ListenTogether.importUI();else showNotification('网易云导入脚本尚未加载，请刷新','warning');};header.querySelector('.pl-header-actions').prepend(neteaseBtn);
         header.querySelector('#pl-add-btn').addEventListener('click', (e) => {
             e.stopPropagation();
             openAddModal();
@@ -3127,11 +3151,11 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         container.innerHTML = '';
         
         const filteredSongs = songs.map((s, i) => ({...s, originalIndex: i}))
-                                   .filter(s => s.title.toLowerCase().includes(searchTerm) || 
-                                                s.sub.toLowerCase().includes(searchTerm));
+                                   .filter(s => String(s.title||'').toLowerCase().includes(searchTerm) ||
+                                                String(s.sub||'').toLowerCase().includes(searchTerm));
 
         if (filteredSongs.length === 0) {
-            container.innerHTML = `<div class="empty-search-result">未找到 "${searchTerm}" 相关歌曲</div>`;
+            const empty=document.createElement('div');empty.className='empty-search-result';empty.textContent='未找到 "'+searchTerm+'" 相关歌曲';container.append(empty);
             return;
         }
 
@@ -3143,9 +3167,12 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             if (realIndex === currentIndex) div.classList.add('playing');
 
             const highlightText = (text, term) => {
-                if (!term) return text;
-                const regex = new RegExp(`(${term})`, 'gi');
-                return text.replace(regex, '<span class="highlight">$1</span>');
+                const escape = v => String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+                const str=String(text||'');
+                if(!term)return escape(str);
+                const low=str.toLowerCase(), needle=String(term).toLowerCase();let start=0,pos=0,out='';
+                while((pos=low.indexOf(needle,start))!==-1){out+=escape(str.slice(start,pos))+'<span class="highlight">'+escape(str.slice(pos,pos+needle.length))+'</span>';start=pos+needle.length;}
+                return out+escape(str.slice(start));
             };
 
             const displayTitle = highlightText(song.title, searchTerm);
@@ -3354,6 +3381,9 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
         const { duration, currentTime } = e.target;
         if (duration) document.getElementById('progress-bar').style.width = `${(currentTime / duration) * 100}%`;
     });
+    audio.addEventListener('playing', () => _markPlaying(true));
+    audio.addEventListener('pause', () => _markPlaying(false));
+    audio.addEventListener('error', () => { if (!musicLoading) { musicWantsPlay = false; _markPlaying(false); } });
     audio.addEventListener('ended', nextSong);
 
     const _mode_btnEl = document.getElementById('mode-btn');
@@ -3383,6 +3413,26 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
         }
     });
 
+    window.ChatMusic = {
+        getSongs: () => songs.slice(),
+        getCurrent: () => songs[currentIndex] || null,
+        playIndex: index => loadSong(index, true),
+        selectIndex: index => { musicWantsPlay=false; _markPlaying(false); loadSong(index, false); },
+        toggle: togglePlay, next: nextSong, prev: prevSong,
+        stop: () => { ++musicLoadToken; musicLoading=false; musicWantsPlay=false; audio.pause(); _markPlaying(false); },
+        setLyrics: (song, lrc) => { if (songs.includes(song)) { song.lrc=String(lrc||''); savePlaylist(); } },
+        appendSongs: async list => {
+            const ids=new Set(songs.map(s=>String(s.neteaseId||'')));
+            const urls=new Set(songs.map(s=>s.url));
+            const additions=list.filter(s=>{if(ids.has(String(s.neteaseId))||urls.has(s.url))return false;ids.add(String(s.neteaseId));urls.add(s.url);return true;});
+            if(!additions.length)return 0;
+            const updated=[...songs,...additions];
+            await localforage.setItem(APP_PREFIX+'customSongs',updated);
+            const wasEmpty=!songs.length;
+            songs=updated;renderPlaylist();if(wasEmpty)loadSong(0,false);
+            return additions.length;
+        }
+    };
     loadSong(0);
     renderPlaylist();
     setupDrag();
