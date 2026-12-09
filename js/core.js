@@ -2689,6 +2689,35 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
             //    跟引用回复、表情混入消息都是各自独立摇骰子，互不影响 ──
             const roundCandidateIds = (window._currentRoundMsgIds || []).slice();
             window._currentRoundMsgIds = []; // 这一轮即将被回复，清空计数，下一次发消息重新算一轮
+            // 梦角随机收藏用户字卡：仅真实对话轮次触发，单次最多收藏一条。
+            // 使用现有主字卡库及保存流程；当前回复池已经生成，新字卡下次起参与回复。
+            try {
+                const roundIds = new Set(roundCandidateIds);
+                const hasUserText = messages.some(m => roundIds.has(m.id) &&
+                    m.sender === 'user' && m.type === 'normal' &&
+                    typeof m.text === 'string' && m.text.trim());
+                if (!window._companionSilentTrigger && hasUserText &&
+                    Math.random() < 0.10 && Array.isArray(customReplies)) {
+                    const existing = new Set(customReplies.map(s => String(s).trim()));
+                    const candidates = [...new Set(messages.slice(-200)
+                        .filter(m => m.sender === 'user' && m.type === 'normal' &&
+                            !m.image && !m.isSticker && typeof m.text === 'string')
+                        .map(m => m.text.trim())
+                        .filter(s => s && s.length <= 300 && !/[<>&|]/.test(s) &&
+                            !s.startsWith('/') && !existing.has(s)))];
+                    if (candidates.length) {
+                        const card = candidates[Math.floor(Math.random() * candidates.length)];
+                        customReplies.push(card);
+                        throttledSaveData();
+                        if (typeof showNotification === 'function') {
+                            showNotification('梦角悄悄收藏了你的一句话', 'info', 2200);
+                        }
+                    }
+                }
+            } catch (e) {
+                console.warn('[自动收藏字卡] 已跳过', e);
+            }
+
             if (settings.autoReactionEnabled !== false && !window._companionSilentTrigger && roundCandidateIds.length > 0 && Math.random() < 0.2) {
                 if (!customEmojis || customEmojis.length === 0) {
                     showNotification('自定义 Emoji 库为空，梦角暂时没法给消息加反应', 'info', 3000);
