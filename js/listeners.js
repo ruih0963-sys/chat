@@ -625,7 +625,8 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
         '#read-no-reply-toggle': { prop: 'allowReadNoReply', name: '已读不回' },
         '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情消息' },
         '#auto-reaction-toggle': { prop: 'autoReactionEnabled', name: '表情反应' },
-        '#auto-collect-cards-toggle': { prop: 'autoCollectCardsEnabled', name: '自动收藏字卡' }
+        '#auto-collect-cards-toggle': { prop: 'autoCollectCardsEnabled', name: '自动收藏字卡' },
+        '#quick-qa-toggle': { prop: 'quickQAEnabled', name: '快问快答' }
     };
     for (const [selector, { prop }] of Object.entries(toggleSyncMap)) {
         const el = document.querySelector(selector);
