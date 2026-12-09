@@ -624,7 +624,8 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
         '#typing-indicator-toggle': { prop: 'typingIndicatorEnabled', name: '正在输入' },
         '#read-no-reply-toggle': { prop: 'allowReadNoReply', name: '已读不回' },
         '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情消息' },
-        '#auto-reaction-toggle': { prop: 'autoReactionEnabled', name: '表情反应' }
+        '#auto-reaction-toggle': { prop: 'autoReactionEnabled', name: '表情反应' },
+        '#auto-collect-cards-toggle': { prop: 'autoCollectCardsEnabled', name: '自动收藏字卡' }
     };
     for (const [selector, { prop }] of Object.entries(toggleSyncMap)) {
         const el = document.querySelector(selector);
@@ -1638,6 +1639,34 @@ if (autoReactionToggle) {
             } catch (e) { console.error('[表情反应] 保存失败:', e); }
         }
         showNotification(`表情反应已${settings.autoReactionEnabled !== false ? '开启' : '关闭'}`, 'success');
+    });
+}
+
+const autoCollectCardsToggle = document.getElementById('auto-collect-cards-toggle');
+if (autoCollectCardsToggle) {
+    const syncAutoCollectCards = () => {
+        const on = settings.autoCollectCardsEnabled === true;
+        autoCollectCardsToggle.classList.toggle('active', on);
+        autoCollectCardsToggle.setAttribute('aria-checked', String(on));
+    };
+    syncAutoCollectCards();
+    const toggleAutoCollectCards = () => {
+        settings.autoCollectCardsEnabled = settings.autoCollectCardsEnabled !== true;
+        syncAutoCollectCards();
+        if (typeof saveData === 'function') {
+            try {
+                const p = saveData();
+                if (p && typeof p.catch === 'function') p.catch(e => console.error('[自动收藏字卡] 保存失败:', e));
+            } catch (e) { console.error('[自动收藏字卡] 保存失败:', e); }
+        }
+        showNotification(`自动收藏字卡已${settings.autoCollectCardsEnabled ? '开启' : '关闭'}`, 'success');
+    };
+    autoCollectCardsToggle.addEventListener('click', toggleAutoCollectCards);
+    autoCollectCardsToggle.addEventListener('keydown', e => {
+        if (e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            toggleAutoCollectCards();
+        }
     });
 }
 
