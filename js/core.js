@@ -281,7 +281,8 @@ autoSendInterval: 5,
         soundVolume: 0.15,
         bottomCollapseMode: false,
         emojiMixEnabled: true,
-        autoReactionEnabled: true
+        autoReactionEnabled: true,
+        autoCollectCardsEnabled: false
             };
         }
 
@@ -1126,7 +1127,8 @@ function manageAutoSendTimer() {
                 '#read-no-reply-toggle': 'allowReadNoReply',
                 '#emoji-mix-toggle': 'emojiMixEnabled',
                 '#auto-send-toggle': 'autoSendEnabled',
-                '#auto-reaction-toggle': 'autoReactionEnabled'
+                '#auto-reaction-toggle': 'autoReactionEnabled',
+                '#auto-collect-cards-toggle': 'autoCollectCardsEnabled'
             };
             for (const [sel, prop] of Object.entries(_pillSyncMap)) {
                 const el = document.querySelector(sel);
@@ -2696,7 +2698,7 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                 const hasUserText = messages.some(m => roundIds.has(m.id) &&
                     m.sender === 'user' && m.type === 'normal' &&
                     typeof m.text === 'string' && m.text.trim());
-                if (!window._companionSilentTrigger && hasUserText &&
+                if (settings.autoCollectCardsEnabled === true && !window._companionSilentTrigger && hasUserText &&
                     Math.random() < 0.10 && Array.isArray(customReplies)) {
                     const existing = new Set(customReplies.map(s => String(s).trim()));
                     const candidates = [...new Set(messages.slice(-200)
