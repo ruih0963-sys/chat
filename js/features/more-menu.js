@@ -81,6 +81,8 @@
         // 加回"位置"和"快问快答"这两个（凑够6个，两行各3个/4个，看起来不那么空），
         // 小红书/抖音还是先不加，功能都没做
         { id: 'location', iconClass: 'fas fa-location-dot', label: '位置', ready: false },
+        { id: 'listen-together', iconClass: 'fas fa-headphones', label: '一起听歌', ready: true,
+          action: function(){if(window.ListenTogether)window.ListenTogether.open();else if(typeof showNotification==='function')showNotification('一起听歌脚本尚未加载，请刷新','warning');} },
         { id: 'qa', iconClass: 'fas fa-comments', label: '快问快答', ready: true,
             action: function () {
                 if (window.QuickQA && typeof window.QuickQA.open === 'function') {
