@@ -2140,6 +2140,11 @@ html[data-theme="dark"] #cs-transition-overlay{background:radial-gradient(circle
                             <span class="setting-pill-label">自动收藏字卡 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">开启后每轮回复有10%概率收藏你说过的话</span></span>
                             <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
                         </div>
+                        <div class="setting-pill-row" id="quick-qa-toggle" role="switch" aria-checked="true" tabindex="0" style="border-top:1px solid var(--border-color);">
+                            <span class="setting-pill-icon"><i class="fas fa-comments"></i></span>
+                            <span class="setting-pill-label">快问快答 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">开启后每轮聊天有10%概率由对方主动出题</span></span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
                         <div class="setting-pill-row" id="combine-cards-toggle" style="border-top:1px solid var(--border-color);">
                             <span class="setting-pill-icon"><i class="fas fa-layer-group"></i></span>
                             <span class="setting-pill-label">回复拼接字卡 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">开启后单条消息有概率拼接多张字卡</span></span>
@@ -3688,7 +3693,7 @@ html[data-theme="dark"] #cs-transition-overlay{background:radial-gradient(circle
     <script src="js/utils.js"></script>
     <script src="js/backup-engine.js"></script>
     <script src="js/state.js"></script>
-    <script src="js/core.js?v=20261209cards"></script>
+    <script src="js/core.js?v=20261209qa"></script>
 
     <!-- == 功能模块 == -->
     <script src="js/features/mood.js"></script>
@@ -3707,7 +3712,7 @@ html[data-theme="dark"] #cs-transition-overlay{background:radial-gradient(circle
     <script src="js/onboarding.js"></script> 
     <script src="js/features/anniversary.js"></script>
     <script src="js/features/period.js"></script>
-    <script src="js/listeners.js?v=20261209cards"></script>
+    <script src="js/listeners.js?v=20261209qa"></script>
     <script src="js/listeners-step2.js"></script>
     <script src="js/listeners-voice.js"></script>
     <script src="js/listeners-sticker.js"></script>
@@ -3724,6 +3729,7 @@ html[data-theme="dark"] #cs-transition-overlay{background:radial-gradient(circle
     <script src="js/features/global-msg-banner.js"></script>
     <script src="js/features/survey.js"></script>
     <script src="js/features/more-menu.js"></script>
+    <script src="js/features/quick-qa.js?v=20261209qa"></script>
     <script src="js/vendor/gsap.min.js"></script>
     <script src="js/features/throw-egg.js"></script>
     <script src="js/features/redpacket.js"></script>
