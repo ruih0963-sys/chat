@@ -282,7 +282,8 @@ autoSendInterval: 5,
         bottomCollapseMode: false,
         emojiMixEnabled: true,
         autoReactionEnabled: true,
-        autoCollectCardsEnabled: false
+        autoCollectCardsEnabled: false,
+        quickQAEnabled: true
             };
         }
 
@@ -1128,7 +1129,8 @@ function manageAutoSendTimer() {
                 '#emoji-mix-toggle': 'emojiMixEnabled',
                 '#auto-send-toggle': 'autoSendEnabled',
                 '#auto-reaction-toggle': 'autoReactionEnabled',
-                '#auto-collect-cards-toggle': 'autoCollectCardsEnabled'
+                '#auto-collect-cards-toggle': 'autoCollectCardsEnabled',
+                '#quick-qa-toggle': 'quickQAEnabled'
             };
             for (const [sel, prop] of Object.entries(_pillSyncMap)) {
                 const el = document.querySelector(sel);
@@ -1215,6 +1217,12 @@ function createMessageFragment(msg, prevMsg, nextMsg, lastSenderRef) {
         systemMsgDiv.innerHTML = msg.text;
         fragment.appendChild(systemMsgDiv);
         lastSenderRef.current = 'system';
+        return fragment;
+    }
+
+    if (msg.type === 'quick-qa' && msg.qa && window.QuickQA) {
+        fragment.appendChild(window.QuickQA.render(msg));
+        lastSenderRef.current = null;
         return fragment;
     }
 
@@ -2802,6 +2810,9 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                             : null,
                         type: 'normal'
                     });
+                    if (i === 0 && window.QuickQA) {
+                        try { window.QuickQA.maybeAuto(roundCandidateIds); } catch (e) { console.warn('[快问快答] 自动发起已跳过', e); }
+                    }
                     if (typeof window._sendPartnerNotification === 'function') {
                         window._sendPartnerNotification(settings.partnerName || '对方', finalText);
                     }
