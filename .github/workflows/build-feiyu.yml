@@ -1,4 +1,4 @@
-name: Build Feiyu Android APK
+name: Build Amoret Android APK
 on:
   push:
     branches: [feiyu-android]
@@ -17,12 +17,41 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Configure private signing if available
+        env:
+          AMORET_SIGNING: ${{ secrets.AMORET_SIGNING }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, json, base64, pathlib
+          raw=os.environ.get('AMORET_SIGNING','')
+          if not raw:
+              print('::warning::AMORET_SIGNING not configured; APK uses a temporary debug signature.')
+          else:
+              data=json.loads(raw)
+              p=pathlib.Path(os.environ['RUNNER_TEMP'])/'amoret.p12'
+              p.write_bytes(base64.b64decode(data['keystore'],validate=True))
+              p.chmod(0o600)
+              password=data['password']
+              assert password and '\n' not in password and '\r' not in password
+              print('::add-mask::'+password)
+              with open(os.environ['GITHUB_ENV'],'a') as f:
+                  f.write('AMORET_KEYSTORE='+str(p)+'\nAMORET_KEYSTORE_PASSWORD='+password+'\n')
+          PY
       - name: Assemble Android app
         run: gradle --no-daemon :app:assembleDebug
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk feiyu-preview.apk
+        run: |
+          if [ -n "${AMORET_KEYSTORE:-}" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk Amoret-0.3.0.apk
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk Amoret-0.3.0-preview.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: feiyu-android-apk
-          path: feiyu-preview.apk
+          name: amoret-android-apk
+          path: Amoret-*.apk
           retention-days: 30
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/amoret.p12"

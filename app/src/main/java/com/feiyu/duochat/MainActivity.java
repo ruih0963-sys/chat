@@ -20,7 +20,7 @@ import java.util.*;
 
 public class MainActivity extends Activity {
     private static final String ORIGIN="https://ruih0963-sys.github.io";
-    private static final String[] NAMES={"Chat","Eunoia"};
+    private static final String[] NAMES={"Acheron","Ashveil"};
     private static final String[] URLS={ORIGIN+"/chat/",ORIGIN+"/eunoia/"};
     private static final String MESSAGE_CHANNEL="feiyu_messages";
     private static final int FILE_REQUEST=101, EXPORT_REQUEST=102;
@@ -70,24 +70,21 @@ public class MainActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setBackgroundColor(LIGHT);
         TextView menu=label("☰",26,PINK);menu.setGravity(Gravity.CENTER);menu.setContentDescription("打开侧边栏");menu.setOnClickListener(v->openDrawer());
         bar.addView(menu,new LinearLayout.LayoutParams(dp(54),dp(54)));
-        title=label("绯语",20,INK);title.setTypeface(null,Typeface.BOLD);bar.addView(title,new LinearLayout.LayoutParams(0,-1,1));title.setGravity(Gravity.CENTER_VERTICAL);
+        title=label("Amoret",20,INK);title.setTypeface(null,Typeface.BOLD);bar.addView(title,new LinearLayout.LayoutParams(0,-1,1));title.setGravity(Gravity.CENTER_VERTICAL);
         badge=label("",13,PINK);badge.setPadding(dp(8),0,dp(16),0);bar.addView(badge);
         base.addView(bar,new LinearLayout.LayoutParams(-1,dp(54)));
         content=new FrameLayout(this);content.setBackgroundColor(BG);base.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         home=new LinearLayout(this);home.setOrientation(LinearLayout.VERTICAL);home.setPadding(dp(24),dp(42),dp(24),dp(24));home.setBackgroundColor(BG);home.setClickable(true);
-        TextView heading=label("绯语",38,PINK);heading.setTypeface(null,Typeface.BOLD);home.addView(heading);
-        TextView sub=label("两处陪伴，同一扇门。",15,INK);sub.setPadding(0,dp(5),0,dp(30));home.addView(sub);
-        addHomeCard("Chat","进入陪伴聊天",()->select(0));addHomeCard("Eunoia","进入另一处陪伴空间",()->select(1));
+        TextView heading=label("Amoret",38,PINK);heading.setTypeface(null,Typeface.BOLD);home.addView(heading);
+        TextView sub=label("相逢，自有归处。",15,INK);sub.setPadding(0,dp(5),0,dp(30));home.addView(sub);
+        addHomeCard(NAMES[0],()->select(0));addHomeCard(NAMES[1],()->select(1));
         keepText=action("",()->{boolean on=!getSharedPreferences("feiyu",MODE_PRIVATE).getBoolean("keepAlive",true);getSharedPreferences("feiyu",MODE_PRIVATE).edit().putBoolean("keepAlive",on).apply();if(on)startKeepAlive();else stopService(new Intent(this,KeepAliveService.class));updateKeepText();});
         LinearLayout.LayoutParams kp=new LinearLayout.LayoutParams(-1,-2);kp.topMargin=dp(14);home.addView(keepText,kp);
-        TextView hint=label("原网站数据保留在浏览器中。请分别导出备份，再在对应网页内导入。",12,INK);
-        hint.setPadding(0,dp(16),0,0);home.addView(hint);
         updateKeepText();setContentView(root);
     }
-    private void addHomeCard(String name,String subtitle,Runnable r){
+    private void addHomeCard(String name,Runnable r){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(20),dp(20),dp(20),dp(20));card.setBackground(bg(Color.WHITE,24));
         TextView n=label(name,24,PINK);n.setTypeface(null,Typeface.BOLD);card.addView(n);
-        TextView s=label(subtitle,14,INK);s.setPadding(0,dp(6),0,0);card.addView(s);
         card.setOnClickListener(v->r.run());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(14);home.addView(card,p);
     }
     private void updateKeepText(){if(keepText!=null)keepText.setText("后台保活： "+(getSharedPreferences("feiyu",MODE_PRIVATE).getBoolean("keepAlive",true)?"已开启（点击关闭）":"已关闭（点击开启）"));}
@@ -95,7 +92,7 @@ public class MainActivity extends Activity {
         if(drawer!=null)return;
         drawer=new FrameLayout(this);drawer.setBackgroundColor(0x55000000);drawer.setOnClickListener(v->closeDrawer());
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackgroundColor(LIGHT);panel.setPadding(dp(16),dp(30),dp(16),dp(16));panel.setClickable(true);
-        TextView h=label("绯语",28,PINK);h.setTypeface(null,Typeface.BOLD);panel.addView(h);
+        TextView h=label("Amoret",28,PINK);h.setTypeface(null,Typeface.BOLD);panel.addView(h);
         for(int i=-1;i<2;i++){final int k=i;String name=i<0?"首页":NAMES[i]+(unread[i]>0?"  ·  "+unread[i]+" 条新消息":"");
             TextView row=action(name,()->select(k));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(12);panel.addView(row,p);}
         TextView display=action("显示设置",()->{closeDrawer();showDisplaySettings();});
@@ -104,7 +101,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=dp(12);panel.addView(settings,sp);
         TextView battery=action("系统电池设置",()->{closeDrawer();try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception ignored){}});
         LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=dp(12);panel.addView(battery,bp);
-        drawer.addView(panel,new FrameLayout.LayoutParams(Math.min(dp(290),getResources().getDisplayMetrics().widthPixels-dp(36)),-1,Gravity.LEFT));
+        TextView migration=action("数据迁移",()->{closeDrawer();new AlertDialog.Builder(this).setTitle("数据迁移").setMessage("浏览器与 App 的数据相互独立。请在 Acheron 和 Ashveil 的原网页分别导出备份，然后在 App 内对应网页导入。升级时请先保留备份，不要直接卸载旧版。").setPositiveButton("知道了",null).show();});
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.topMargin=dp(12);panel.addView(migration,mp);
+        ScrollView drawerScroll=new ScrollView(this);drawerScroll.setBackgroundColor(LIGHT);drawerScroll.setFillViewport(true);drawerScroll.addView(panel);
+        drawer.addView(drawerScroll,new FrameLayout.LayoutParams(Math.min(dp(290),getResources().getDisplayMetrics().widthPixels-dp(36)),-1,Gravity.LEFT));
         root.addView(drawer,new FrameLayout.LayoutParams(-1,-1));
     }
     private void closeDrawer(){if(drawer!=null){root.removeView(drawer);drawer=null;}}
@@ -160,7 +160,7 @@ public class MainActivity extends Activity {
     }
     private void select(int i){
         if(i < -1 || i>1)return;selected=i;
-        if(i<0){home.bringToFront();title.setText("绯语");}else if(sites[i]!=null){
+        if(i<0){home.bringToFront();title.setText("Amoret");}else if(sites[i]!=null){
             sites[i].bringToFront();title.setText(NAMES[i]);unread[i]=0;getSystemService(NotificationManager.class).cancel(200+i);
         }
         for(int k=0;k<2;k++)if(sites[k]!=null)sites[k].setImportantForAccessibility(k==i?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
