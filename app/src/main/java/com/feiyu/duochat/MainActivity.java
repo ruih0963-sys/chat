@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         NotificationChannel channel=new NotificationChannel(MESSAGE_CHANNEL,"陪伴消息",NotificationManager.IMPORTANCE_HIGH);
         channel.setSound(null,null);channel.enableVibration(false);channel.setShowBadge(true);channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
-        try(InputStream in=getAssets().open("bridge.js")){script=new String(in.readAllBytes(),StandardCharsets.UTF_8);}catch(Exception e){script="";}
+        try(InputStream in=getAssets().open("bridge.js");ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];for(int n;(n=in.read(buf))!=-1;)out.write(buf,0,n);script=new String(out.toByteArray(),StandardCharsets.UTF_8);}catch(Exception e){script="";}
         buildUi();
         for(int i=0;i<2;i++){sites[i]=makeSite(i);content.addView(sites[i],new FrameLayout.LayoutParams(-1,-1));sites[i].loadUrl(URLS[i]);}
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));
