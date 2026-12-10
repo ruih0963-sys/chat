@@ -75,6 +75,37 @@
 /* 深色模式下过渡动效换成深色背景，跟随系统 data-theme="dark"，不改动上面浅色模式那行原有代码 */
 html[data-theme="dark"] #cs-transition-overlay{background:radial-gradient(circle at 50% 36%,rgba(45,45,45,.95),rgba(30,30,30,.9) 30%,rgba(18,18,18,.98) 72%),#121212;}
 </style>
+<!-- Responsive declaration: keep all six pages and their original acknowledgement controls accessible in short WebViews. -->
+<style id="splash-viewport-fix">
+#splash-declaration {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    justify-content: flex-start !important;
+    padding: 16px 0 calc(16px + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+}
+#splash-declaration .splash-inner {
+    flex: 0 0 auto;
+    margin-top: auto;
+    margin-bottom: auto;
+    max-width: 100%;
+}
+#splash-declaration .splash-card {
+    flex-shrink: 0;
+}
+#splash-declaration .splash-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+}
+@media (max-width: 400px), (max-height: 680px) {
+    #splash-declaration .splash-card-body { padding: 18px 20px 20px; }
+    #splash-declaration .splash-badge, #splash-declaration .splash-dots { margin-bottom: 12px; }
+    #splash-declaration .splash-btn { padding: 10px 12px; }
+    #splash-declaration .splash-divider { margin: 16px 0; }
+}
+</style>
 </head>
 <body>
 <div id="splash-declaration">
