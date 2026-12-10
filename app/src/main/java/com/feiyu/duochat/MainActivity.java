@@ -193,8 +193,11 @@ public class MainActivity extends Activity {
         });
         w.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params){
-                if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=callback;
-                try{startActivityForResult(params.createIntent(),FILE_REQUEST);}catch(Exception e){fileCallback.onReceiveValue(null);fileCallback=null;toast("无法打开文件选择器");}return true;
+                // One Android picker at a time: do not overwrite the other WebView's pending callback.
+                if(fileCallback!=null){callback.onReceiveValue(null);return true;}
+                fileCallback=callback;
+                openUploadPicker(params);
+                return true;
             }
         });
         w.setDownloadListener((url,ua,disposition,mime,length)->{
@@ -243,9 +246,64 @@ public class MainActivity extends Activity {
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(x.mime.contains("/")?x.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,x.name);
         try{startActivityForResult(intent,EXPORT_REQUEST);}catch(Exception e){pendingExport=null;x.remove();toast("无法打开保存文件界面");}
     }
+    private void openUploadPicker(WebChromeClient.FileChooserParams params){
+        LinkedHashSet<String> types=new LinkedHashSet<>();
+        String[] accept=params.getAcceptTypes();
+        if(accept!=null)for(String entry:accept){
+            if(entry==null)continue;
+            for(String raw:entry.split(",")){
+                String t=raw.trim().toLowerCase(Locale.ROOT);
+                if(t.startsWith(".")){
+                    String resolved=MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.substring(1));
+                    if(resolved!=null)t=resolved;
+                }
+                if(t.contains("/"))types.add(t);
+            }
+        }
+        boolean multiple=params.getMode()==WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        for(String action:new String[]{Intent.ACTION_OPEN_DOCUMENT,Intent.ACTION_GET_CONTENT}){
+            Intent pick=new Intent(action).addCategory(Intent.CATEGORY_OPENABLE);
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if(Intent.ACTION_OPEN_DOCUMENT.equals(action))pick.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multiple);
+            if(types.size()==1)pick.setType(types.iterator().next());
+            else{
+                pick.setType("*/*");
+                if(!types.isEmpty()&&!types.contains("*/*"))pick.putExtra(Intent.EXTRA_MIME_TYPES,types.toArray(new String[0]));
+            }
+            try{startActivityForResult(pick,FILE_REQUEST);return;}catch(ActivityNotFoundException|SecurityException e){android.util.Log.w("Amoret","Picker unavailable: "+action,e);}
+        }
+        ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;
+        if(callback!=null)callback.onReceiveValue(null);
+        toast("手机没有可用的系统文件选择器");
+    }
+    private void addPickedUri(Set<Uri> accepted,Uri uri,int flags){
+        // Accept only user-selected content provider URIs, never arbitrary file paths.
+        if(uri==null||!"content".equalsIgnoreCase(uri.getScheme()))return;
+        if((flags&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0&&(flags&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0){
+            try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}
+        }
+        accepted.add(uri);
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==FILE_REQUEST){if(fileCallback!=null){fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}}
+        if(request==FILE_REQUEST){
+            ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;
+            if(callback!=null){
+                Uri[] chosen=null;
+                if(result==RESULT_OK&&data!=null){
+                    try{
+                        LinkedHashSet<Uri> accepted=new LinkedHashSet<>();
+                        ClipData clip=data.getClipData();
+                        if(clip!=null)for(int k=0;k<clip.getItemCount();k++)addPickedUri(accepted,clip.getItemAt(k).getUri(),data.getFlags());
+                        addPickedUri(accepted,data.getData(),data.getFlags());
+                        if(!accepted.isEmpty())chosen=accepted.toArray(new Uri[0]);
+                        else toast("没有收到可读取的文件，请从系统文件或相册重新选择");
+                    }catch(Exception e){toast("读取所选文件失败");android.util.Log.w("Amoret","File picker result failed",e);}
+                }
+                callback.onReceiveValue(chosen);
+            }
+        }
         else if(request==EXPORT_REQUEST&&pendingExport!=null){
             ExportJob x=pendingExport;pendingExport=null;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){Uri uri=data.getData();new Thread(()->{try(InputStream in=new FileInputStream(x.file);OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("没有写入权限");byte[] buf=new byte[65536];for(int n;(n=in.read(buf))!=-1;)out.write(buf,0,n);runOnUiThread(()->toast("备份已保存"));}catch(Exception e){runOnUiThread(()->toast("保存备份失败"));}finally{x.remove();}}).start();}else x.remove();
