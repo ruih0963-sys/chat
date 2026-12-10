@@ -22,3 +22,6 @@ gradle :app:assembleDebug
 
 ## 0.3.0
 App 名称 Amoret，首页与菜单使用 Acheron / Ashveil，移除角色卡说明，数据迁移入口移动至侧边栏。后台通知随机显示公版中外爱情诗句，进程存续期间不反复切换。保留 applicationId、WebView 数据路径和设置键。固定签名：在 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret 创建 AMORET_SIGNING（私有 JSON，含 PKCS12 的 base64 和 password，别提交到仓库），然后重新运行构建。缺少 secret 时只生成临时调试签名的 preview APK。旧版签名无法恢复时首次迁移须备份导入；固定签名后续覆盖升级无需卸载，仍建议备份。仅将两站显示名称更换，不改变站点地址。
+
+## 0.3.1 字号设置（替代 0.2.0 的整页缩放）
+恢复第一版 WebView 视口默认行为，不再注入或修改 viewport 元标签，不使用整体缩放。左上角菜单 → 字号设置，Acheron 和 Ashveil 默认均为 100%，可独立调至 60%～120%，每格 5%，通过 Android WebSettings.setTextZoom 即时生效。按钮文字随字号变化，内容换行或容器高度可能自然调整；不缩放头像、图片和整体网页。使用独立 fontScale 设置键，旧显示比例不继承。保留 0.3.0 的名称、首页、诗句通知和签名配置。

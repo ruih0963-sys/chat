@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
     private TextView title, badge, keepText;
     private final WebView[] sites=new WebView[2];
     private final int[] unread={0,0};
-    private static final int[] DEFAULT_SCALE={100,85};
+    private static final int[] DEFAULT_SCALE={100,100};
     private static final int MIN_SCALE=60, MAX_SCALE=120, SCALE_STEP=5;
     private int selected=-1;
     private boolean foreground=false;
@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         TextView h=label("Amoret",28,PINK);h.setTypeface(null,Typeface.BOLD);panel.addView(h);
         for(int i=-1;i<2;i++){final int k=i;String name=i<0?"首页":NAMES[i]+(unread[i]>0?"  ·  "+unread[i]+" 条新消息":"");
             TextView row=action(name,()->select(k));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(12);panel.addView(row,p);}
-        TextView display=action("显示设置",()->{closeDrawer();showDisplaySettings();});
+        TextView display=action("字号设置",()->{closeDrawer();showDisplaySettings();});
         LinearLayout.LayoutParams disp=new LinearLayout.LayoutParams(-1,-2);disp.topMargin=dp(26);panel.addView(display,disp);
         TextView settings=action("系统通知设置",()->{closeDrawer();Intent intent=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());startActivity(intent);});
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=dp(12);panel.addView(settings,sp);
@@ -112,33 +112,30 @@ public class MainActivity extends Activity {
         return Math.max(MIN_SCALE,Math.min(MAX_SCALE,Math.round(percent/(float)SCALE_STEP)*SCALE_STEP));
     }
     private int displayScale(int i){
-        return normalizeScale(getSharedPreferences("feiyu",MODE_PRIVATE).getInt("displayScale_"+i,DEFAULT_SCALE[i]));
-    }
-    private String scaleScript(int percent){
-        return "(function(p){\nif(window.top!==window||!/^\\/(?:chat|eunoia)\\//.test(location.pathname))return;\nif(!window.__feiyuSetDisplayScale){\n let value=p,headObserver=null,rootObserver=null,observedHead=null;\n const sync=()=>{\n  const head=document.head;if(!head)return;\n  if(observedHead!==head){\n   if(headObserver)headObserver.disconnect();\n   observedHead=head;headObserver=new MutationObserver(sync);\n   headObserver.observe(head,{childList:true,subtree:true,attributes:true,attributeFilter:['content','name']});\n  }\n  if(rootObserver){rootObserver.disconnect();rootObserver=null;}\n  let metas=Array.from(head.querySelectorAll('meta[name=\"viewport\"]'));\n  if(!metas.length){const m=document.createElement('meta');m.name='viewport';head.appendChild(m);metas=[m];}\n  const z=(value/100).toFixed(2);\n  for(const m of metas){\n   const other=(m.content||'').split(',').map(x=>x.trim()).filter(x=>x&&!/^(width|initial-scale|minimum-scale|maximum-scale|user-scalable)\\s*=/i.test(x));\n   const wanted=['initial-scale='+z,'minimum-scale='+z,'maximum-scale='+z,'user-scalable=no',...other].join(', ');\n   if(m.content!==wanted)m.content=wanted;\n  }\n };\n window.__feiyuSetDisplayScale=(n)=>{value=n;sync();};\n if(!document.head){rootObserver=new MutationObserver(sync);rootObserver.observe(document,{childList:true,subtree:true});}\n document.addEventListener('DOMContentLoaded',sync,{once:true});\n}\nwindow.__feiyuSetDisplayScale(p);\n})("+normalizeScale(percent)+");";
+        return normalizeScale(getSharedPreferences("feiyu",MODE_PRIVATE).getInt("fontScale_"+i,DEFAULT_SCALE[i]));
     }
     private void applyDisplayScale(int i,int percent){
-        WebView w=sites[i];if(w==null)return;
-        String url=w.getUrl();if(url!=null&&allowed(i,url))w.evaluateJavascript(scaleScript(percent),null);
+        WebView w=sites[i];
+        if(w!=null)w.getSettings().setTextZoom(normalizeScale(percent));
     }
     private void setDisplayScale(int i,int percent){
         int value=normalizeScale(percent);
-        getSharedPreferences("feiyu",MODE_PRIVATE).edit().putInt("displayScale_"+i,value).apply();
+        getSharedPreferences("feiyu",MODE_PRIVATE).edit().putInt("fontScale_"+i,value).apply();
         applyDisplayScale(i,value);
     }
     private void showDisplaySettings(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(22),dp(12),dp(22),dp(8));
-        TextView hint=label("分别调整两个网站的整体界面。拖动即时生效，自动保存，不重新加载网页。",13,INK);panel.addView(hint);
+        TextView hint=label("仅调整文字大小，保留原网页显示比例。拖动即时生效，自动保存，不重新加载网页。",13,INK);panel.addView(hint);
         final SeekBar[] sliders=new SeekBar[2];
         for(int i=0;i<2;i++){
             final int k=i;
             LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);line.setPadding(0,dp(22),0,dp(6));
-            TextView name=label(NAMES[i]+" 显示比例",16,INK);
+            TextView name=label(NAMES[i]+" 字号",16,INK);
             line.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             TextView amount=label(displayScale(i)+"%",17,PINK);amount.setTypeface(null,Typeface.BOLD);line.addView(amount);
             panel.addView(line,new LinearLayout.LayoutParams(-1,-2));
             SeekBar slider=new SeekBar(this);slider.setMax((MAX_SCALE-MIN_SCALE)/SCALE_STEP);slider.setProgress((displayScale(i)-MIN_SCALE)/SCALE_STEP);
-            slider.setContentDescription(NAMES[i]+" 显示比例");sliders[i]=slider;panel.addView(slider,new LinearLayout.LayoutParams(-1,dp(42)));
+            slider.setContentDescription(NAMES[i]+" 字号");sliders[i]=slider;panel.addView(slider,new LinearLayout.LayoutParams(-1,dp(42)));
             slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
                 @Override public void onProgressChanged(SeekBar b,int progress,boolean fromUser){
                     int percent=MIN_SCALE+progress*SCALE_STEP;amount.setText(percent+"%");setDisplayScale(k,percent);
@@ -151,12 +148,12 @@ public class MainActivity extends Activity {
             TextView def=label("默认 "+DEFAULT_SCALE[i]+"%",11,INK);def.setGravity(Gravity.CENTER);limits.addView(def,new LinearLayout.LayoutParams(0,-2,2));
             TextView high=label("120%",11,INK);high.setGravity(Gravity.RIGHT);limits.addView(high,new LinearLayout.LayoutParams(0,-2,1));panel.addView(limits);
         }
-        TextView reset=action("恢复默认比例",()->{
+        TextView reset=action("恢复默认字号",()->{
             for(int i=0;i<2;i++){setDisplayScale(i,DEFAULT_SCALE[i]);sliders[i].setProgress((DEFAULT_SCALE[i]-MIN_SCALE)/SCALE_STEP);}
         });reset.setTextColor(PINK);
         LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.topMargin=dp(16);panel.addView(reset,rp);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle("显示设置").setView(scroll).setPositiveButton("完成",null).show();
+        new AlertDialog.Builder(this).setTitle("字号设置").setView(scroll).setPositiveButton("完成",null).show();
     }
     private void select(int i){
         if(i < -1 || i>1)return;selected=i;
@@ -175,7 +172,7 @@ public class MainActivity extends Activity {
         WebView w=new WebView(this);w.setBackgroundColor(Color.WHITE);
         WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setDatabaseEnabled(true);s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setSupportMultipleWindows(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(false);s.setTextZoom(100);
+        s.setSupportMultipleWindows(false);s.setTextZoom(displayScale(i));
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
         if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
             WebViewCompat.addWebMessageListener(w,"FeiyuBridge",Collections.singleton(ORIGIN),(view,message,origin,main,reply)->{
@@ -186,15 +183,13 @@ public class MainActivity extends Activity {
             if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)&&!script.isEmpty())
                 WebViewCompat.addDocumentStartJavaScript(w,script,Collections.singleton(ORIGIN));
         }
-        if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
-            WebViewCompat.addDocumentStartJavaScript(w,scaleScript(displayScale(i)),Collections.singleton(ORIGIN));
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
                 if(!request.isForMainFrame())return false;String u=request.getUrl().toString();if(allowed(i,u))return false;
                 if("https".equals(request.getUrl().getScheme()))new AlertDialog.Builder(MainActivity.this).setMessage("这是外部链接，是否使用其他应用打开？").setNegativeButton("取消",null).setPositiveButton("打开",(d,n)->{try{startActivity(new Intent(Intent.ACTION_VIEW,request.getUrl()));}catch(Exception ignored){}}).show();
                 return true;
             }
-            @Override public void onPageFinished(WebView v,String u){if(allowed(i,u)){if(!script.isEmpty())v.evaluateJavascript(script,null);v.evaluateJavascript(scaleScript(displayScale(i)),null);}}
+            @Override public void onPageFinished(WebView v,String u){if(allowed(i,u)&&!script.isEmpty())v.evaluateJavascript(script,null);}
         });
         w.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params){
