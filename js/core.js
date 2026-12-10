@@ -2725,9 +2725,32 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                         const card = candidates[Math.floor(Math.random() * candidates.length)];
                         customReplies.push(card);
                         throttledSaveData();
-                        if (typeof showNotification === 'function') {
-                            showNotification('梦角悄悄收藏了你的一句话', 'info', 2200);
-                        }
+                        // 独立收藏提示，不被同一轮回复的普通操作 toast 覆盖。
+                        const revealCard = () => {
+                            const old = document.getElementById('auto-collected-card-toast');
+                            if (old) old.remove();
+                            const tip = document.createElement('div');
+                            tip.id = 'auto-collected-card-toast';
+                            tip.setAttribute('role', 'status');
+                            tip.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 12px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;z-index:2147483000;padding:13px 17px;border-radius:16px;background:#fff2f7;color:#81435d;box-shadow:0 5px 24px #0002;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;';
+                            const title = document.createElement('strong');
+                            title.textContent = (settings.partnerName || '梦角') + '悄悄收藏了你的一句话';
+                            const preview = document.createElement('div');
+                            preview.style.cssText = 'margin-top:4px;white-space:pre-wrap;';
+                            preview.textContent = '「' + (card.length > 80 ? card.slice(0, 80) + '…' : card) + '」';
+                            tip.append(title, preview);
+                            document.body.appendChild(tip);
+                            const timer = setTimeout(() => tip.remove(), 6500);
+                            tip.addEventListener('click', () => { clearTimeout(timer); tip.remove(); });
+                        };
+                        if (document.hidden) {
+                            const onVisible = () => {
+                                if (document.hidden) return;
+                                document.removeEventListener('visibilitychange', onVisible);
+                                revealCard();
+                            };
+                            document.addEventListener('visibilitychange', onVisible);
+                        } else revealCard();
                     }
                 }
             } catch (e) {
