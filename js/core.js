@@ -2713,7 +2713,7 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                     m.sender === 'user' && m.type === 'normal' &&
                     typeof m.text === 'string' && m.text.trim());
                 if (settings.autoCollectCardsEnabled === true && !window._companionSilentTrigger && hasUserText &&
-                    Math.random() < 0.10 && Array.isArray(customReplies)) {
+                    Math.random() < 0.20 && Array.isArray(customReplies)) {
                     const existing = new Set(customReplies.map(s => String(s).trim()));
                     const candidates = [...new Set(messages.slice(-200)
                         .filter(m => m.sender === 'user' && m.type === 'normal' &&
