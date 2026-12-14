@@ -200,7 +200,7 @@
     /**
      * 从当前环境收集备份数据并打包为 v4（紧凑 JSON + mediaStore）
      */
-    async function buildBackupPayload(flags) {
+    async function buildBackupPayload(flags, strict) {
         flags = flags || {
             inclMsgs: true, inclSet: true, inclCustom: true, inclAnn: true,
             inclThemes: true, inclDg: true, inclStickers: false
@@ -214,7 +214,7 @@
                 var rawVal = await localforage.getItem(key);
                 if (rawVal === null || rawVal === undefined) continue;
                 lfData[key] = deepCloneJsonSafe(rawVal);
-            } catch (e) { console.warn('[backup] 读取失败', key, e); }
+            } catch (e) { if (strict) throw e; console.warn('[backup] 读取失败', key, e); }
         }
         var lsData = {};
         for (var j = 0; j < localStorage.length; j++) {
@@ -222,7 +222,7 @@
             if (!lk || shouldSkipKeyGroupChat(lk, flags)) continue;
             try {
                 lsData[lk] = localStorage.getItem(lk);
-            } catch (e2) {}
+            } catch (e2) { if (strict) throw e2; }
         }
         var state = { store: {}, map: new Map(), n: 0 };
         var lfOut = {};
