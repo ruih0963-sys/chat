@@ -8,6 +8,9 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
+import android.provider.DocumentsContract;
+import org.json.JSONArray;
+import java.text.SimpleDateFormat;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -38,6 +41,23 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private final Map<String,ExportJob> exports=new HashMap<>();
     private ExportJob pendingExport;
+    private static final int BACKUP_FOLDER_REQUEST=103;
+    private static final long BACKUP_INTERVAL=24L*60*60*1000;
+    private final Handler backupHandler=new Handler(Looper.getMainLooper());
+    private final boolean[] forceBackup={false,false};
+    private final long[] backupAttempt={0,0};
+    private int autoSite=-1;
+    private String autoId;
+    private ExportJob autoJob;
+    private boolean autoSaving=false;
+    private boolean destroyed=false;
+    private final Runnable backupTick=new Runnable(){
+        @Override public void run(){
+            if(destroyed)return;
+            checkAutoBackup();
+            backupHandler.postDelayed(this,60*1000);
+        }
+    };
     private static class ExportJob {
         String id,name,mime; File file; FileOutputStream stream; long size,written;
         void close(){try{if(stream!=null)stream.close();}catch(Exception ignored){}stream=null;}
@@ -56,6 +76,7 @@ public class MainActivity extends Activity {
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));
         select(-1);
         handleIntent(getIntent());
+        backupHandler.postDelayed(backupTick,30*1000);
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},120);
     }
@@ -103,6 +124,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=dp(12);panel.addView(battery,bp);
         TextView migration=action("数据迁移",()->{closeDrawer();new AlertDialog.Builder(this).setTitle("数据迁移").setMessage("浏览器与 App 的数据相互独立。请在 Acheron 和 Ashveil 的原网页分别导出备份，然后在 App 内对应网页导入。升级时请先保留备份，不要直接卸载旧版。").setPositiveButton("知道了",null).show();});
         LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.topMargin=dp(12);panel.addView(migration,mp);
+        TextView backup=action("自动备份",()->{closeDrawer();showBackupSettings();});
+        LinearLayout.LayoutParams abp=new LinearLayout.LayoutParams(-1,-2);abp.topMargin=dp(12);panel.addView(backup,abp);
         ScrollView drawerScroll=new ScrollView(this);drawerScroll.setBackgroundColor(LIGHT);drawerScroll.setFillViewport(true);drawerScroll.addView(panel);
         drawer.addView(drawerScroll,new FrameLayout.LayoutParams(Math.min(dp(290),getResources().getDisplayMetrics().widthPixels-dp(36)),-1,Gravity.LEFT));
         root.addView(drawer,new FrameLayout.LayoutParams(-1,-1));
@@ -211,6 +234,8 @@ public class MainActivity extends Activity {
     private void handleMessage(int i,JSONObject obj)throws Exception{
         switch(obj.optString("type")){
             case "notification": receiveNotification(i,obj);break;
+            case "autoBackupStart": case "autoBackupChunk": case "autoBackupEnd": case "autoBackupError":
+                handleAutoBackup(i,obj);break;
             case "exportStart": beginExport(obj);break;
             case "exportChunk": exportChunk(obj);break;
             case "exportEnd": endExport(obj);break;
@@ -229,6 +254,124 @@ public class MainActivity extends Activity {
         String av=j.optString("avatar","");
         if(av.startsWith("data:image/")&&av.length()<160000){try{byte[] data=android.util.Base64.decode(av.substring(av.indexOf(',')+1),android.util.Base64.DEFAULT);BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,opt);if(opt.outWidth>0&&opt.outHeight>0){opt.inSampleSize=Math.max(1,Math.max(opt.outWidth,opt.outHeight)/128);opt.inJustDecodeBounds=false;Bitmap bm=BitmapFactory.decodeByteArray(data,0,data.length,opt);if(bm!=null)n.setLargeIcon(bm);}}catch(Exception ignored){}}
         getSystemService(NotificationManager.class).notify(200+i,n.build());
+    }
+    private android.content.SharedPreferences backupPrefs(){return getSharedPreferences("amoret_backup",MODE_PRIVATE);}
+    private String backupStatus(int i){
+        long last=backupPrefs().getLong("last_"+i,0);
+        String result=last==0?"尚未成功备份":new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault()).format(new Date(last));
+        String error=backupPrefs().getString("error_"+i,"");
+        return NAMES[i]+"： "+result+(error.isEmpty()?"":"\n最近异常："+error);
+    }
+    private void showBackupSettings(){
+        String folder=backupPrefs().getString("folder","");
+        boolean enabled=backupPrefs().getBoolean("enabled",false)&&!folder.isEmpty();
+        String msg="状态："+(enabled?"已开启":"未开启")+"\n"+backupStatus(0)+"\n"+backupStatus(1)
+          +"\n\n每24小时尝试备份一次，分别保留最近7份。App运行且网页已就绪时执行，退出或系统杀后台后，下次打开补做。"
+          +"\n备份包含私人聊天、设置及原站支持导出的媒体，可能含密钥。请选择仅自己可访问的文件夹。不会上传到服务器。";
+        new AlertDialog.Builder(this).setTitle("自动备份").setMessage(msg)
+          .setPositiveButton("选择文件夹并开启",(d,n)->chooseBackupFolder())
+          .setNeutralButton(enabled?"立即备份":"关闭", (d,n)->{
+              if(!enabled)return;
+              forceBackup[0]=true;forceBackup[1]=true;
+              checkAutoBackup();toast("已安排两站依次备份");
+          })
+          .setNegativeButton(enabled?"关闭自动备份":"返回",(d,n)->{
+              if(enabled){backupPrefs().edit().putBoolean("enabled",false).apply();forceBackup[0]=false;forceBackup[1]=false;}
+          }).show();
+    }
+    private void chooseBackupFolder(){
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try{startActivityForResult(intent,BACKUP_FOLDER_REQUEST);}catch(Exception e){toast("无法打开文件夹选择器");}
+    }
+    private void checkAutoBackup(){
+        if(destroyed||autoSite>=0||autoSaving||pendingExport!=null||!exports.isEmpty()||fileCallback!=null)return;
+        if(!backupPrefs().getBoolean("enabled",false)||backupPrefs().getString("folder","").isEmpty())return;
+        long now=System.currentTimeMillis();
+        for(int i=0;i<2;i++){
+            if(sites[i]==null||!allowed(i,sites[i].getUrl()))continue;
+            long last=backupPrefs().getLong("last_"+i,0);
+            if(!forceBackup[i]&&(now-last<BACKUP_INTERVAL||now-backupAttempt[i]<15*60*1000))continue;
+            if(forceBackup[i]&&now-backupAttempt[i]<5000)continue;
+            autoSite=i;forceBackup[i]=false;backupAttempt[i]=now;autoId=UUID.randomUUID().toString();
+            final String token=autoId;
+            sites[i].evaluateJavascript("(function(){if(typeof window.__amoretAutoBackup==='function'){window.__amoretAutoBackup("+JSONObject.quote(token)+");return true;}return false;})()",r->{
+                if("false".equals(r)&&token.equals(autoId))failAutoBackup("网页备份接口尚未就绪");
+            });
+            backupHandler.postDelayed(()->{if(token.equals(autoId)&&!autoSaving)failAutoBackup("备份超时，旧备份已保留");},5*60*1000);
+            return;
+        }
+    }
+    private void failAutoBackup(String reason){
+        int i=autoSite;
+        if(autoJob!=null){autoJob.remove();autoJob=null;}
+        if(i>=0)backupPrefs().edit().putString("error_"+i,reason).apply();
+        autoId=null;autoSite=-1;autoSaving=false;
+        if(!destroyed)backupHandler.postDelayed(()->checkAutoBackup(),1500);
+    }
+    private void handleAutoBackup(int i,JSONObject obj){
+        if(i!=autoSite||autoId==null||!autoId.equals(obj.optString("id"))||autoSaving)return;
+        try{
+            switch(obj.optString("type")){
+                case "autoBackupStart":
+                    long size=obj.optLong("size",-1);
+                    if(autoJob!=null||size<20||size>100L*1024*1024)throw new IOException("备份体积异常");
+                    autoJob=new ExportJob();autoJob.id=autoId;autoJob.size=size;
+                    autoJob.file=File.createTempFile("auto-backup-",".tmp",getCacheDir());
+                    autoJob.stream=new FileOutputStream(autoJob.file);break;
+                case "autoBackupChunk":
+                    if(autoJob==null)throw new IOException("备份尚未开始");
+                    byte[] bytes=android.util.Base64.decode(obj.optString("data"),android.util.Base64.DEFAULT);
+                    if(autoJob.written+bytes.length>autoJob.size)throw new IOException("备份长度异常");
+                    autoJob.stream.write(bytes);autoJob.written+=bytes.length;break;
+                case "autoBackupEnd":
+                    if(autoJob==null||autoJob.written!=autoJob.size)throw new IOException("备份不完整");
+                    autoJob.close();final ExportJob finished=autoJob;autoJob=null;autoSaving=true;
+                    final String folder=backupPrefs().getString("folder","");
+                    new Thread(()->storeAutoBackup(i,finished,folder),"amoret-backup").start();break;
+                case "autoBackupError": failAutoBackup(obj.optString("body","备份失败"));break;
+            }
+        }catch(Exception e){failAutoBackup(e.getMessage()==null?"备份异常":e.getMessage());}
+    }
+    private void storeAutoBackup(int site,ExportJob job,String folder){
+        Uri created=null;
+        try{
+            Uri tree=Uri.parse(folder);
+            Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+            String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+            String name="Amoret-"+NAMES[site]+"-"+stamp+".json";
+            created=DocumentsContract.createDocument(getContentResolver(),parent,"application/json",name);
+            if(created==null)throw new IOException("无法创建备份文件");
+            long copied=0;
+            try(InputStream in=new FileInputStream(job.file);OutputStream out=getContentResolver().openOutputStream(created,"w")){
+                if(out==null)throw new IOException("无法写入备份文件");
+                byte[] buf=new byte[65536];for(int n;(n=in.read(buf))!=-1;){out.write(buf,0,n);copied+=n;}
+                out.flush();
+            }
+            if(copied!=job.size)throw new IOException("写入不完整");
+            // Keep only entries created by this app in this chosen folder; never enumerate/delete unrelated files.
+            String key="history_"+site+"_"+folder;
+            JSONArray old;
+            try{old=new JSONArray(backupPrefs().getString(key,"[]"));}catch(Exception e){old=new JSONArray();}
+            ArrayList<String> uris=new ArrayList<>();
+            for(int k=0;k<old.length();k++)uris.add(old.getString(k));
+            uris.add(created.toString());
+            while(uris.size()>7){
+                String oldest=uris.get(0);
+                try{DocumentsContract.deleteDocument(getContentResolver(),Uri.parse(oldest));}catch(Exception e){break;}
+                uris.remove(0);
+            }
+            JSONArray history=new JSONArray(uris);
+            backupPrefs().edit().putString(key,history.toString()).putLong("last_"+site,System.currentTimeMillis()).remove("error_"+site).apply();
+            runOnUiThread(()->{
+                autoId=null;autoSite=-1;autoSaving=false;
+                if(!destroyed)backupHandler.postDelayed(()->checkAutoBackup(),3000);
+            });
+        }catch(Exception e){
+            if(created!=null)try{DocumentsContract.deleteDocument(getContentResolver(),created);}catch(Exception ignored){}
+            String message=e.getMessage()==null?"备份保存失败":e.getMessage();
+            runOnUiThread(()->failAutoBackup(message));
+        }finally{job.remove();}
     }
     private void beginExport(JSONObject j)throws Exception{
         String id=j.optString("id");long size=j.optLong("size",-1);
@@ -287,6 +430,18 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==BACKUP_FOLDER_REQUEST){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try{
+                    Uri uri=data.getData();
+                    getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    backupPrefs().edit().putString("folder",uri.toString()).putBoolean("enabled",true).apply();
+                    forceBackup[0]=true;forceBackup[1]=true;backupAttempt[0]=0;backupAttempt[1]=0;
+                    toast("自动备份已开启");checkAutoBackup();
+                }catch(Exception e){toast("无法获得文件夹写入权限");}
+            }
+            return;
+        }
         if(request==FILE_REQUEST){
             ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;
             if(callback!=null){
@@ -316,5 +471,5 @@ public class MainActivity extends Activity {
     private void handleIntent(Intent i){if(i!=null&&i.hasExtra("site")){select(i.getIntExtra("site",-1));i.removeExtra("site");}}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleIntent(i);}
     @Override public void onBackPressed(){if(drawer!=null){closeDrawer();return;}if(selected>=0){WebView w=sites[selected];if(w.canGoBack())w.goBack();else select(-1);return;}moveTaskToBack(true);}
-    @Override protected void onDestroy(){for(ExportJob j:exports.values())j.remove();exports.clear();if(pendingExport!=null)pendingExport.remove();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(WebView w:sites)if(w!=null){content.removeView(w);w.destroy();}stopService(new Intent(this,KeepAliveService.class));super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;backupHandler.removeCallbacksAndMessages(null);if(autoJob!=null){autoJob.remove();autoJob=null;}for(ExportJob j:exports.values())j.remove();exports.clear();if(pendingExport!=null)pendingExport.remove();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(WebView w:sites)if(w!=null){content.removeView(w);w.destroy();}stopService(new Intent(this,KeepAliveService.class));super.onDestroy();}
 }

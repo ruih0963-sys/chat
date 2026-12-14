@@ -58,6 +58,35 @@
      post({type:'exportEnd',id});
    }catch(e){post({type:'error',body:'导出失败：'+text(e.message,200)});}
  }
+ // Separate, native-requested automatic backup stream. Never opens a save dialog.
+ window.__amoretAutoBackup=async function(id){
+   try{
+     let blob;
+     if(location.pathname.startsWith('/eunoia/')){
+       if(typeof window.__amoretBuildBackupBlob!=='function')throw Error('Ashveil 尚未加载新版备份接口');
+       blob=await window.__amoretBuildBackupBlob();
+     }else if(location.pathname.startsWith('/chat/')){
+       const welcome=document.getElementById('welcome-animation');
+       if(!window.ChatBackup || !window.ChatBackup.buildBackupPayload ||
+          (welcome && getComputedStyle(welcome).display!=='none'))throw Error('Acheron 尚未加载完成');
+       const payload=await window.ChatBackup.buildBackupPayload({
+         inclMsgs:true,inclSet:true,inclCustom:true,inclAnn:true,inclThemes:true,inclDg:true,inclStickers:true
+       });
+       if(!payload || !payload.localforage || !Object.keys(payload.localforage).length)
+         throw Error('未读取到有效存档');
+       blob=new Blob([window.ChatBackup.serializeBackupV4(payload)],{type:'application/json'});
+     }else throw Error('不支持的页面');
+     if(!blob || blob.size<20 || blob.size>100*1024*1024)throw Error('备份为空或超过100MB');
+     post({type:'autoBackupStart',id,size:blob.size});
+     for(let i=0;i<blob.size;i+=65536){
+       const bytes=new Uint8Array(await blob.slice(i,i+65536).arrayBuffer());
+       let bin='';for(let j=0;j<bytes.length;j++)bin+=String.fromCharCode(bytes[j]);
+       post({type:'autoBackupChunk',id,data:btoa(bin)});
+       if(i%(1024*1024)===0)await new Promise(r=>setTimeout(r,0));
+     }
+     post({type:'autoBackupEnd',id});
+   }catch(e){post({type:'autoBackupError',id,body:text(e.message,180)});}
+ };
  window.__feiyuDownload=download;
  const oldClick=HTMLAnchorElement.prototype.click;
  function isLocalDownload(a){return a.hasAttribute('download')&&/^(blob:|data:)/.test(a.href||'');}
