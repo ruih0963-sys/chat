@@ -32,3 +32,14 @@ test('legacy remapped session uses original scope only for unique identical none
  assert.equal(acheronCanonicalScope({...payload,amoretSyncScope:{version:1,localSessionId:'original',conversation:'canonical'}}),'canonical');
  assert.equal(acheronCanonicalScope({...payload,amoretSyncScope:{version:1,localSessionId:'other',conversation:'canonical'}}),null);
 });
+
+import {compatibleAcheronHistory} from './amoret-auto-enroll.mjs';
+test('partial common history permits unique alias, conflicting ID rejects',()=>{
+ const a={id:1,sender:'user',timestamp:1000,text:'common1'},b={id:2,sender:'user',timestamp:2000,text:'common2'};
+ const local=[a,b,{id:3,sender:'user',timestamp:3000,text:'local'}];
+ const remote=[a,b,{id:4,sender:'user',timestamp:4000,text:'remote'}];
+ assert.equal(compatibleAcheronHistory(local,remote),true);
+ assert.equal(compatibleAcheronHistory(local,[a,{...b,text:'wrong'}]),false);
+ assert.equal(compatibleAcheronHistory(local,[a]),false);
+ assert.equal(compatibleAcheronHistory(local,[a],true),true);
+});
