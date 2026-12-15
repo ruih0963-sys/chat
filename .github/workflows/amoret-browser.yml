@@ -10,6 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -20,11 +24,12 @@ jobs:
       - name: Install pinned browser test dependencies
         run: |
           npm install --prefix "$RUNNER_TEMP/amoret-browser" --no-save --package-lock=false --ignore-scripts playwright@1.51.1 localforage@1.10.0 jszip@3.10.1
-          "$RUNNER_TEMP/amoret-browser/node_modules/.bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/amoret-browser/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
       - run: python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/amoret-server.log 2>&1 &
       - run: curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8765/ -o /dev/null
       - name: Two separate browser contexts and actual local stores
         env:
+          AMORET_BROWSER: ${{ matrix.engine }}
           AMORET_SITE: acheron
           AMORET_URL: http://127.0.0.1:8765/
           AMORET_BROWSER_DEPS: ${{ runner.temp }}/amoret-browser
