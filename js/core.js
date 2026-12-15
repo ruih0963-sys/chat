@@ -3550,14 +3550,15 @@ window.AmoretTextSyncPilot = Object.freeze({
         if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
             throw Error('Conversation is not ready');
         const sid = String(SESSION_ID);
-        if(expected && expected.conversation!==sid)throw Error('Conversation changed');
+        if(expected && (expected.localSessionId||expected.conversation)!==sid)throw Error('Conversation changed');
+        const conversation=expected?.conversation||sid;
         const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
             import('./amoret-acheron-adapter.mjs'), import('./amoret-text-sync.mjs'), import('./amoret-sync-journal.mjs')
         ]);
         return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
             if (site !== 'acheron' || (expected && expected.userId!==userId)) throw Error('Wrong site or account');
             const adapter=createAcheronTextAdapter({
-                sessionId:sid,
+                sessionId:sid,canonicalConversation:conversation,
                 getActive:()=>({sessionId:SESSION_ID,messages,ready:amoretLoadedSession===SESSION_ID && !!SESSION_ID}),
                 persist:async (id,list)=>{
                     await localforage.setItem(APP_PREFIX+id+'_chatMessages',list);
@@ -3576,8 +3577,8 @@ window.AmoretTextSyncPilot = Object.freeze({
                     else{settings[field]=value;await localforage.setItem(APP_PREFIX+id+'_chatSettings',settings);if(String(SESSION_ID)===id){updateUI();manageAutoSendTimer();}}
                 }
             });
-            const journal=createSyncJournal({userId,site,conversation:sid});
-            const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
+            const journal=createSyncJournal({userId,site,conversation});
+            const cycle=createTextSyncCycle({site,conversation,transport,adapter,journal});
             if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
             if(action==='mutateCard')return cycle.mutateCard(mutation.text,mutation.replacement);
             if(action==='ensureEnrollment')return (await journal.read())?{existing:true}:cycle.enroll();
@@ -3587,6 +3588,10 @@ window.AmoretTextSyncPilot = Object.freeze({
 });
 
 // Managed background and local text reply guards; untouched until explicit enrollment.
+function amoretScopeFor(sid){
+    const c=window.AmoretTextSyncAuto?.configuration();
+    return c&&(c.localSessionId||c.conversation)===String(sid)?c.conversation:String(sid);
+}
 function amoretManaged() {
     try { return !!localStorage.getItem('amoret-text-sync-auto-v1:acheron'); }
     catch (_) { return true; }
@@ -3598,7 +3603,7 @@ function amoretGuardError(e) {
 function amoretGuardedProactiveReply(intervalMs) {
     if(!amoretManaged())return simulateReply();
     const sid=SESSION_ID;
-    window.AmoretTextSyncAuto?.background(['acheron',String(sid)],Math.max(1000,intervalMs),()=>simulateReply(),
+    window.AmoretTextSyncAuto?.background(['acheron',amoretScopeFor(sid)],Math.max(1000,intervalMs),()=>simulateReply(),
         ()=>!!sid&&SESSION_ID===sid&&amoretLoadedSession===sid).catch(amoretGuardError);
 }
 function amoretGuardedLocalReply(sid,source,wasRemote=false) {
@@ -3609,31 +3614,41 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
     if(!source)return simulateReply();
     if(!messages.includes(source))return;
     if(source.image||source.replyTo||source.isSticker||source.type!=='normal'||typeof source.text!=='string'||!source.text.trim())return simulateReply();
-    const identity=[String(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
+    const identity=[amoretScopeFor(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
     window.AmoretTextSyncAuto?.queueReply(identity,{id:String(source.id),time:new Date(source.timestamp).getTime()},()=>simulateReply(),
         ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
         .catch(amoretGuardError);
 }
+let amoretVerifiedLegacy=null;
 import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
         prepare:async(selection)=>{
             if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
-            const conversation=String(SESSION_ID);
-            return window.AmoretBackup.withSyncTransport(({userId})=>{
-                if(selection&&(selection.userId!==userId||selection.conversation!==conversation))throw Error('自动同步会话发生变化');
-                return {userId,conversation};
+            const localSessionId=String(SESSION_ID);
+            return window.AmoretBackup.withSyncTransport(async ({userId})=>{
+                const old=window.AmoretTextSyncAuto?.configuration();
+                if(!selection&&old&&old.userId===userId&&(old.localSessionId||old.conversation)===localSessionId)return {userId,conversation:old.conversation,localSessionId};
+                if(selection){
+                    if(selection.userId!==userId||selection.localSessionId!==localSessionId)throw Error('自动同步会话发生变化');
+                    const v=amoretVerifiedLegacy;
+                    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+                    if(!v||v.conversation!==selection.conversation||v.localSessionId!==localSessionId||
+                       !sameMessageBaseline(messages,v.remote,acheronBaseline))throw Error('自动同步历史发生变化');
+                    return {userId,conversation:selection.conversation,localSessionId};
+                }
+                return {userId,conversation:localSessionId,localSessionId};
             });
         },
-        isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===c.conversation,
+        isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===(c.localSessionId||c.conversation),
         resolveReply:async(task,c)=>{
             const {claimKey}=await import('./amoret-reply-claims.mjs');
             const source=messages.find(m=>String(m.id)===task.source.id&&new Date(m.timestamp).getTime()===task.source.time&&m.sender==='user');
             if(!source||source.image||source.replyTo||source.type!=='normal')return null;
             const identity=[c.conversation,String(source.id),task.source.time,source.sender,source.text];
             if(await claimKey('reply',identity)!==task.claimKey)return null;
-            return {valid:()=>String(SESSION_ID)===c.conversation&&amoretLoadedSession===SESSION_ID&&messages.includes(source)&&source.text===identity[4],run:()=>simulateReply()};
+            return {valid:()=>String(SESSION_ID)===(c.localSessionId||c.conversation)&&amoretLoadedSession===SESSION_ID&&messages.includes(source)&&source.text===identity[4],run:()=>simulateReply()};
         },
         run:(action,c)=>window.AmoretTextSyncPilot.run(action,c)
     });
@@ -3643,7 +3658,7 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
 
 window.AmoretSyncMutate=async(id,op,value)=>{
  const c=window.AmoretTextSyncAuto?.configuration();
- if(!c||String(SESSION_ID)!==c.conversation)return false;
+ if(!c||String(SESSION_ID)!==(c.localSessionId||c.conversation))return false;
  const result=await window.AmoretTextSyncPilot.run('mutate',c,{id,op,value});
  if(result.queued)window.AmoretTextSyncAuto.syncNow();
  return !!result.queued;
@@ -3687,16 +3702,19 @@ window.AmoretFreshRestore={
 window.AmoretFreshRestore.matchScope=async payload=>{
     if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)return null;
     const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
-    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+    const {matchAcheronLegacy}=await import('./amoret-auto-enroll.mjs');
+    amoretVerifiedLegacy=null;
     let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
-    if(plan.sid!==String(SESSION_ID))return null;
     const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
-    return sameMessageBaseline(messages,remote,acheronBaseline)?{conversation:plan.sid}:null;
+    const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
+    const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});
+    if(match)amoretVerifiedLegacy={...match,remote};
+    return match;
 };
 
 window.AmoretSyncCardChange=async(text,replacement=null)=>{
  const c=window.AmoretTextSyncAuto?.configuration();
- if(!c||String(SESSION_ID)!==c.conversation)return false;
+ if(!c||String(SESSION_ID)!==(c.localSessionId||c.conversation))return false;
  const result=await window.AmoretTextSyncPilot.run('mutateCard',c,{text,replacement});
  if(result.queued)window.AmoretTextSyncAuto.syncNow();
  return !!result.queued;
