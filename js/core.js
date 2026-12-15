@@ -3627,22 +3627,18 @@ function amoretGuardedProactiveReply(intervalMs) {
         ()=>!!sid&&SESSION_ID===sid&&amoretLoadedSession===sid).catch(amoretGuardError);
 }
 function amoretGuardedLocalReply(sid,source,wasRemote=false) {
-    if(!amoretManaged())return simulateReply();
+    // Only the originating device schedules ordinary replies. Remote inserts
+    // bypass this send path, so waiting for cloud claims is unnecessary and
+    // would make a slow or offline synchronization stop the conversation.
     if(!sid||SESSION_ID!==sid||amoretLoadedSession!==sid||wasRemote)return;
-    // Explicit local companion triggers and unsupported media retain the original
-    // local reply behavior; imported events never enter this send path.
-    if(!source)return simulateReply();
-    if(!messages.includes(source))return;
-    if(source.image||source.replyTo||source.isSticker||source.type!=='normal'||typeof source.text!=='string'||!source.text.trim())return simulateReply();
-    const identity=[amoretScopeFor(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
-    window.AmoretTextSyncAuto?.queueReply(identity,{id:String(source.id),time:new Date(source.timestamp).getTime()},()=>simulateReply(),
-        ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
-        .catch(amoretGuardError);
+    if(source&&!messages.includes(source))return;
+    return simulateReply();
 }
+
 let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
 import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     const controller=createPilotController({
-        site:'acheron',
+        site:'acheron',localReplies:true,
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
         prepare:async(selection)=>{
             if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
