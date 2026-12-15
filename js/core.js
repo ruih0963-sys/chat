@@ -3553,7 +3553,7 @@ window.AmoretTextSyncPilot = Object.freeze({
                 render:()=>renderMessages(true)
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
-            const cycle=createTextSyncCycle({site,transport,adapter,journal});
+            const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
             return action==='enroll'?cycle.enroll():cycle.tick();
         });
     }
