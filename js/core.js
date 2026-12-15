@@ -2075,6 +2075,14 @@ const addMessage = (message) => {
     // 追没追上底部，要在"往数组里塞新消息、改动滚动高度"之前就先判断好，不然滚动高度已经变了，判断就不准了
     const wasCaughtUp = _isCaughtUpToLatest();
     messages.push(message);
+    // Local send/reply changes should wake the enrolled conversation immediately.
+    // Imported messages bypass addMessage, so no sync echo is introduced.
+    queueMicrotask(()=>{
+        try{
+            const c=window.AmoretTextSyncAuto?.configuration();
+            if(c&&!c.paused&&(c.localSessionId||c.conversation)===String(SESSION_ID))window.AmoretTextSyncAuto.syncNow();
+        }catch(e){console.warn('[amoret message wake]',e);}
+    });
     
     if (wasEmpty) {
         DOMElements.emptyState.style.display = 'none';
@@ -3578,7 +3586,7 @@ window.AmoretTextSyncPilot = Object.freeze({
                 }
             });
             const journal=createSyncJournal({userId,site,conversation});
-            const cycle=createTextSyncCycle({site,conversation,transport,adapter,journal});
+            const cycle=createTextSyncCycle({site,conversation,transport,adapter,journal,repairHistory:!!expected});
             if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
             if(action==='mutateCard')return cycle.mutateCard(mutation.text,mutation.replacement);
             if(action==='ensureEnrollment'){
@@ -3650,9 +3658,9 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
                         return {userId,conversation:v.cp.conversation,localSessionId,checkpointRestore:true};
                     }
                     const v=amoretVerifiedLegacy;
-                    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+                    const {compatibleAcheronHistory}=await import('./amoret-auto-enroll.mjs');
                     if(!v||v.conversation!==selection.conversation||v.localSessionId!==localSessionId||
-                       !sameMessageBaseline(messages,v.remote,acheronBaseline))throw Error('自动同步历史发生变化');
+                       !compatibleAcheronHistory(messages,v.remote,v.sameSession))throw Error('自动同步历史发生变化');
                     return {userId,conversation:selection.conversation,localSessionId};
                 }
                 return {userId,conversation:localSessionId,localSessionId};
@@ -3734,7 +3742,7 @@ window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
     }
     const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
     const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});
-    if(match)amoretVerifiedLegacy={...match,remote};
+    if(match)amoretVerifiedLegacy={...match,remote,sameSession:String(SESSION_ID)===plan.sid};
     return match;
 };
 

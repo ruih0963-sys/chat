@@ -25,9 +25,24 @@ export function acheronCanonicalScope(payload){
  if(m===undefined)return sid;
  return m?.version===1&&m.localSessionId===sid&&validSid(m.conversation)?m.conversation:null;
 }
+// A missing prefix/suffix is not a different conversation. Require unchanged
+// shared message IDs and contents; never match on a role name alone.
+export function compatibleAcheronHistory(local,remote,sameSession=false){
+ if(sameMessageBaseline(local,remote,acheronBaseline))return true;
+ if(!Array.isArray(local)||!Array.isArray(remote)||!local.length||!remote.length)return false;
+ try{
+  const index=new Map(),seen=new Set();
+  for(const m of remote){const key=String(m.id);if(index.has(key))return false;index.set(key,JSON.stringify(acheronBaseline(m).slice(0,-1)));}
+  let common=0;
+  for(const m of local){const key=String(m.id);if(seen.has(key))return false;seen.add(key);
+    if(index.has(key)){if(index.get(key)!==JSON.stringify(acheronBaseline(m).slice(0,-1)))return false;common++;}
+  }
+  return common>=(sameSession?1:2);
+ }catch(_){return false;}
+}
 export function matchAcheronLegacy({payload,plan,localId,localMessages,localSettings,localSessions,remoteSettings}){
  const conversation=acheronCanonicalScope(payload);
- if(!conversation||!validSid(localId)||!sameMessageBaseline(localMessages,plan.entries.find(([k])=>k===payload.appPrefix+plan.sid+'_chatMessages')?.[1],acheronBaseline))return null;
+ if(!conversation||!validSid(localId)||!compatibleAcheronHistory(localMessages,plan.entries.find(([k])=>k===payload.appPrefix+plan.sid+'_chatMessages')?.[1],localId===plan.sid))return null;
  if(localId!==plan.sid){
    // Only a unique established conversation with identical nonempty history,
    // identical role names, and intact original message IDs may be aliased.
