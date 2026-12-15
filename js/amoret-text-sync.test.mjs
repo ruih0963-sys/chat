@@ -63,11 +63,12 @@ import {createAcheronTextAdapter} from './amoret-acheron-adapter.mjs';
 const site='acheron',conversation='restored-session';
 const makeDevice=()=>{
  let fail=false;
+ const cards=['原有字卡'];
  const messages=[{id:100,sender:'user',type:'normal',text:'旧消息',timestamp:new Date(1000)}];
  const adapter=createAcheronTextAdapter({sessionId:conversation,getActive:()=>({sessionId:conversation,messages,ready:true}),
-   persist:async()=>{if(fail){fail=false;throw Error('flush failed');}}});
+   persist:async()=>{if(fail){fail=false;throw Error('flush failed');}},getCards:()=>cards,persistCards:async()=>{}});
  let id=200;
- return {adapter,messages,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
+ return {adapter,messages,cards,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
    texts:()=>messages.map(x=>x.text),failNextSave:()=>{fail=true;}};
 };
 test('Acheron: two restored devices, simultaneous IDs, offline retry and durable cursor',()=>runTest(site,conversation,makeDevice));
@@ -87,4 +88,31 @@ test('Acheron encrypted image/sticker exchange, no echo, unsafe URLs rejected',a
  await ac.tick();await bc.tick();await bc.tick();
  const m=b.messages.find(x=>x.id===301);assert.equal(m.image,asset);assert.equal(m.isSticker,true);assert.equal(net.rows.length,1);
  await assert.rejects(makeTextEvent({site,conversation,sender:'user',text:'',time:4000,sourceId:'400',extra:{type:'image',asset:'data:image/svg+xml;base64,AAAA'}}),/Invalid/);
+});
+
+import {makeMutation} from './amoret-sync-mutations.mjs';
+test('Mutations: edit, favorite, delete and terminal tombstone against old append replay',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice(),ja=journal(),jb=journal();
+ const cycle=(d,j)=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:j});
+ const ac=cycle(a,ja),bc=cycle(b,jb);await ac.enroll();await bc.enroll();
+ a.send('原始文字');await ac.tick();await bc.tick();
+ const row=(await a.adapter.snapshot()).find(x=>x.event.text==='原始文字');
+ const localId=row.event.sourceId;
+ await ac.mutate(localId,'edit','编辑文字');await ac.tick();await bc.tick();
+ assert.ok(b.texts().includes('编辑文字'));assert.ok(!b.texts().includes('原始文字'));
+ await ac.mutate(localId,'favorite',true);await ac.tick();await bc.tick();
+ assert.equal(b.messages.find(m=>m.text==='编辑文字').favorited,true);
+ await ac.mutate(localId,'delete',null);await ac.tick();await bc.tick();
+ assert.ok(!b.texts().includes('编辑文字'));
+ await net.transport().publish(await net.transport().prepare(row.event));
+ await ac.tick();await bc.tick();assert.ok(!b.texts().includes('原始文字'));assert.ok(!b.texts().includes('编辑文字'));
+});
+test('Quote previews and additive library cards are transferred without duplicate insert',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice(),ja=journal(),jb=journal();
+ const cycle=(d,j)=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:j});
+ const ac=cycle(a,ja),bc=cycle(b,jb);await ac.enroll();await bc.enroll();
+ a.messages.push({id:333,sender:'user',type:'normal',text:'引用回复',timestamp:new Date(3000),replyTo:{id:100,sender:'user',text:'旧消息'}});a.cards.push('新增字卡');
+ await ac.tick();await bc.tick();await bc.tick();
+ assert.equal(b.messages.find(m=>m.text==='引用回复').replyTo.text,'旧消息');assert.equal(b.cards.filter(x=>x==='新增字卡').length,1);
+ assert.equal(net.rows.length,2);
 });
