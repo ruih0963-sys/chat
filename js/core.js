@@ -3567,8 +3567,13 @@ window.AmoretTextSyncPilot = Object.freeze({
                 persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;},
                 getGroups:()=>window.customReplyGroups||[],
                 persistGroups:async(id,groups)=>{await localforage.setItem(APP_PREFIX+id+'_customReplyGroups',groups);},
-                getProfile:()=>settings,
-                persistProfile:async(id,profile)=>{await localforage.setItem(APP_PREFIX+id+'_chatSettings',profile);if(String(SESSION_ID)===id&&settings===profile){updateUI();manageAutoSendTimer();}}
+                getProfile:()=>({...settings,partnerPersonas,customReplyGroups:window.customReplyGroups||[]}),
+                persistProfile:async(id,profile,field,value)=>{
+                    if(String(SESSION_ID)!==id)throw Error('会话已切换');
+                    if(field==='partnerPersonas'){partnerPersonas=structuredClone(value);await localforage.setItem(APP_PREFIX+id+'_partnerPersonas',partnerPersonas);}
+                    else if(field==='customReplyGroups'){window.customReplyGroups=structuredClone(value);await localforage.setItem(APP_PREFIX+id+'_customReplyGroups',window.customReplyGroups);}
+                    else{settings[field]=value;await localforage.setItem(APP_PREFIX+id+'_chatSettings',settings);if(String(SESSION_ID)===id){updateUI();manageAutoSendTimer();}}
+                }
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
             const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
