@@ -3650,9 +3650,9 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
                         return {userId,conversation:v.cp.conversation,localSessionId,checkpointRestore:true};
                     }
                     const v=amoretVerifiedLegacy;
-                    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+                    const {compatibleAcheronHistory}=await import('./amoret-auto-enroll.mjs');
                     if(!v||v.conversation!==selection.conversation||v.localSessionId!==localSessionId||
-                       !sameMessageBaseline(messages,v.remote,acheronBaseline))throw Error('自动同步历史发生变化');
+                       !compatibleAcheronHistory(messages,v.remote,v.sameSession))throw Error('自动同步历史发生变化');
                     return {userId,conversation:selection.conversation,localSessionId};
                 }
                 return {userId,conversation:localSessionId,localSessionId};
@@ -3734,7 +3734,7 @@ window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
     }
     const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
     const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});
-    if(match)amoretVerifiedLegacy={...match,remote};
+    if(match)amoretVerifiedLegacy={...match,remote,sameSession:String(SESSION_ID)===plan.sid};
     return match;
 };
 
