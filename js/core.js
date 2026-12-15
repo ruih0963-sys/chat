@@ -3587,7 +3587,7 @@ function amoretGuardedLocalReply(sid,source) {
     }
     const identity=[String(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
     window.AmoretTextSyncAuto?.reply(identity,()=>simulateReply(),
-        ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source)&&!source._amoretSyncOrigin)
+        ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
         .catch(amoretGuardError);
 }
 import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
