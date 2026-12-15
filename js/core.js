@@ -2495,12 +2495,16 @@ if (!isBatchMode && type === 'normal') {
         function sendBatchMessages() {
             if (batchMessages.length === 0) return;
             showNotification(`正在发送 ${batchMessages.length} 条消息...`, 'info', 2000);
+            const amoretBatchSession=SESSION_ID;
+            let amoretBatchLast=null;
             batchMessages.forEach((msg, index) => {
                 setTimeout(() => {
                     const batchMsgId = Date.now() + index;
-                    addMessage({
+                    const sentMessage={
                         id: batchMsgId, sender: 'user', text: msg.text || '', image: msg.image || null, isSticker: !!msg.isSticker, timestamp: new Date(), status: 'sent', favorited: false, type: 'normal'
-                    });
+                    };
+                    addMessage(sentMessage);
+                    amoretBatchLast=sentMessage;
                     window._currentRoundMsgIds = window._currentRoundMsgIds || [];
                     window._currentRoundMsgIds.push(batchMsgId);
                     playSound('send');
@@ -2508,7 +2512,7 @@ if (!isBatchMode && type === 'normal') {
             });
             const delayRange = settings.replyDelayMax - settings.replyDelayMin;
             const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
-            setTimeout(simulateReply, batchMessages.length * 300 + randomDelay);
+            setTimeout(()=>amoretGuardedLocalReply(amoretBatchSession,amoretBatchLast,false), batchMessages.length * 300 + randomDelay);
             isBatchMode = false; batchMessages = [];
             DOMElements.batchBtn.classList.remove('active'); DOMElements.batchPreview.style.display = 'none';
             const placeholder = "";
@@ -2595,9 +2599,10 @@ if (!isBatchMode && type === 'normal') {
             // 排队回复
             const amoretReplySession = SESSION_ID;
             const amoretReplySource = isUserMessage ? messages.slice().reverse().find(m => m.sender === 'user') : null;
+            const amoretReplyWasRemote = !!amoretReplySource?._amoretSyncOrigin;
             window._pendingReplyTimer = setTimeout(() => {
                 window._pendingReplyTimer = null;
-                amoretGuardedLocalReply(amoretReplySession,amoretReplySource);
+                amoretGuardedLocalReply(amoretReplySession,amoretReplySource,amoretReplyWasRemote);
                 // 清除陪伴静默标志：延迟清除，确保 simulateReply 内部所有消息都已取到 recentUserMsgs 之后再清
                 setTimeout(() => { window._companionSilentTrigger = false; }, (settings.replyDelayMax || 3000) + 500);
             }, randomDelay);
@@ -3578,10 +3583,11 @@ function amoretGuardedProactiveReply(intervalMs) {
     window.AmoretTextSyncAuto?.background(['acheron',String(sid)],Math.max(1000,intervalMs),()=>simulateReply(),
         ()=>!!sid&&SESSION_ID===sid&&amoretLoadedSession===sid).catch(amoretGuardError);
 }
-function amoretGuardedLocalReply(sid,source) {
+function amoretGuardedLocalReply(sid,source,wasRemote=false) {
     if(!amoretManaged())return simulateReply();
     if(!source) return; // companion/virtual trigger not supported in this pilot
-    if(source._amoretSyncOrigin || source.image || source.replyTo || source.type!=='normal') {
+    if(wasRemote)return;
+    if(source.image || source.replyTo || source.type!=='normal') {
         if(typeof showNotification==='function')showNotification('同步试验仅支持本机发送的普通文字回复','warning',2500);
         return;
     }
