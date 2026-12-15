@@ -63,7 +63,7 @@ import {createAcheronTextAdapter} from './amoret-acheron-adapter.mjs';
 const site='acheron',conversation='restored-session';
 const makeDevice=()=>{
  let fail=false;
- const cards=['原有字卡'];const profile={partnerName:'原名',replyDelayMin:3000};
+ const cards=['原有字卡'];const profile={partnerName:'原名',replyDelayMin:3000,partnerPersonas:[],customReplyGroups:[]};
  const messages=[{id:100,sender:'user',type:'normal',text:'旧消息',timestamp:new Date(1000)}];
  const adapter=createAcheronTextAdapter({sessionId:conversation,getActive:()=>({sessionId:conversation,messages,ready:true}),
    persist:async()=>{if(fail){fail=false;throw Error('flush failed');}},getCards:()=>cards,persistCards:async()=>{},getProfile:()=>profile,persistProfile:async()=>{}});
@@ -128,4 +128,40 @@ test('Independent contact settings converge without overwriting unchanged fields
  assert.equal(b.profile.partnerName,'新名字');assert.equal(a.profile.replyDelayMin,5000);
  assert.equal(net.rows.length,2);
  await assert.rejects(makeProfileEvent({site,conversation,field:'apiKey',value:'secret'}),/Invalid/);
+});
+
+import {makeCardEvent} from './amoret-sync-mutations.mjs';
+test('Explicit card edit/delete and replay of old addition',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice();
+ const cycle=d=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:journal()});
+ const ac=cycle(a),bc=cycle(b);await ac.enroll();await bc.enroll();
+ a.cards.push('待编辑字卡');
+ await ac.tick();await bc.tick();
+ await ac.mutateCard('待编辑字卡','编辑后的字卡');await ac.tick();await bc.tick();
+ assert.ok((await b.adapter.snapshotCards()).includes('编辑后的字卡'));
+ assert.ok(!(await b.adapter.snapshotCards()).includes('待编辑字卡'));
+ await ac.mutateCard('编辑后的字卡',null);await ac.tick();await bc.tick();
+ const event=await makeCardEvent({site,conversation,text:'待编辑字卡'});
+ await net.transport().publish(await net.transport().prepare(event));
+ await bc.tick();assert.ok(!(await b.adapter.snapshotCards()).includes('待编辑字卡'));
+ assert.ok(!(await b.adapter.snapshotCards()).includes('编辑后的字卡'));
+});
+test('Own-message favorite can be removed on both devices',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice();
+ const cycle=d=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:journal()});
+ const ac=cycle(a),bc=cycle(b);await ac.enroll();await bc.enroll();
+ a.send('收藏取消测试');await ac.tick();await bc.tick();
+ const row=(await a.adapter.snapshot()).find(x=>x.event.text==='收藏取消测试');
+ await ac.mutate(row.event.sourceId,'favorite',true);await ac.tick();await bc.tick();
+ await ac.mutate(row.event.sourceId,'favorite',false);await ac.tick();await bc.tick();
+ assert.equal(b.messages.find(m=>m.text==='收藏取消测试').favorited,false);
+});
+test('Persona or contact memo fields sync without changing unrelated settings',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice();
+ const cycle=d=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:journal()});
+ const ac=cycle(a),bc=cycle(b);await ac.enroll();await bc.enroll();
+ a.profile.partnerPersonas=[{name:'另一个人物',avatar:''}];a.profile.customReplyGroups=[{id:1,name:'测试分组',color:'#abcdef',disabled:false,items:['原有字卡']}];
+ await ac.tick();await bc.tick();
+ assert.deepEqual(b.profile.partnerPersonas,a.profile.partnerPersonas);assert.deepEqual(b.profile.customReplyGroups,a.profile.customReplyGroups);
+ assert.equal(net.rows.length,2);
 });
