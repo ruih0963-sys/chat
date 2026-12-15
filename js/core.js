@@ -427,7 +427,11 @@ autoSendInterval: 5,
         };
 
 
+let amoretLoadedSession = null;
+let amoretFreshFirstRun=false,amoretFreshFingerprint=null;
 const loadData = async () => {
+    amoretLoadedSession = null;
+    const amoretLoadingSession = SESSION_ID;
     try {
         settings = getDefaultSettings();
 
@@ -691,6 +695,8 @@ const loadData = async () => {
         msgViewMode = 'latest'; // 切换/加载会话时，重置掉"历史浏览模式"，避免带着上一个会话的浏览状态串过来
         newMsgCountWhileBrowsing = 0;
         if (typeof window._updateBackToLatestBtn === 'function') window._updateBackToLatestBtn();
+        if (SESSION_ID === amoretLoadingSession) amoretLoadedSession = SESSION_ID;
+        if(amoretFreshFirstRun&&!amoretFreshFingerprint&&!messages.length)amoretFreshFingerprint=await amoretPristineFingerprint();
         
         setTimeout(() => {
             applyAllAvatarFrames();
@@ -1059,7 +1065,7 @@ function manageAutoSendTimer() {
         
         autoSendTimer = setInterval(() => {
             if (!document.body.classList.contains('batch-favorite-mode')) {
-                simulateReply(); 
+                amoretGuardedProactiveReply(intervalMs);
             }
         }, intervalMs);
     }
@@ -2491,12 +2497,16 @@ if (!isBatchMode && type === 'normal') {
         function sendBatchMessages() {
             if (batchMessages.length === 0) return;
             showNotification(`正在发送 ${batchMessages.length} 条消息...`, 'info', 2000);
+            const amoretBatchSession=SESSION_ID;
+            let amoretBatchLast=null;
             batchMessages.forEach((msg, index) => {
                 setTimeout(() => {
                     const batchMsgId = Date.now() + index;
-                    addMessage({
+                    const sentMessage={
                         id: batchMsgId, sender: 'user', text: msg.text || '', image: msg.image || null, isSticker: !!msg.isSticker, timestamp: new Date(), status: 'sent', favorited: false, type: 'normal'
-                    });
+                    };
+                    addMessage(sentMessage);
+                    amoretBatchLast=sentMessage;
                     window._currentRoundMsgIds = window._currentRoundMsgIds || [];
                     window._currentRoundMsgIds.push(batchMsgId);
                     playSound('send');
@@ -2504,7 +2514,7 @@ if (!isBatchMode && type === 'normal') {
             });
             const delayRange = settings.replyDelayMax - settings.replyDelayMin;
             const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
-            setTimeout(simulateReply, batchMessages.length * 300 + randomDelay);
+            setTimeout(()=>amoretGuardedLocalReply(amoretBatchSession,amoretBatchLast,false), batchMessages.length * 300 + randomDelay);
             isBatchMode = false; batchMessages = [];
             DOMElements.batchBtn.classList.remove('active'); DOMElements.batchPreview.style.display = 'none';
             const placeholder = "";
@@ -2589,9 +2599,12 @@ if (!isBatchMode && type === 'normal') {
             }
 
             // 排队回复
+            const amoretReplySession = SESSION_ID;
+            const amoretReplySource = isUserMessage ? messages.slice().reverse().find(m => m.sender === 'user') : null;
+            const amoretReplyWasRemote = !!amoretReplySource?._amoretSyncOrigin;
             window._pendingReplyTimer = setTimeout(() => {
                 window._pendingReplyTimer = null;
-                simulateReply();
+                amoretGuardedLocalReply(amoretReplySession,amoretReplySource,amoretReplyWasRemote);
                 // 清除陪伴静默标志：延迟清除，确保 simulateReply 内部所有消息都已取到 recentUserMsgs 之后再清
                 setTimeout(() => { window._companionSilentTrigger = false; }, (settings.replyDelayMax || 3000) + 500);
             }, randomDelay);
@@ -3500,6 +3513,9 @@ window.initializeSession = async function() {
     await migrateData();
 
     const sessionsData = await localforage.getItem(`${APP_PREFIX}sessionList`);
+    // Startup modules may already have initialized non-chat keys. A verified
+    // empty session list is the relevant criterion for an append-only restore.
+    amoretFreshFirstRun=sessionsData===null||(Array.isArray(sessionsData)&&sessionsData.length===0);
     sessionList = sessionsData || [];
 
     const hash = window.location.hash.substring(1);
@@ -3524,3 +3540,208 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // 上的 scroll 事件监听（检查 scrollTop 实际位置）。这里原本还有一套用 IntersectionObserver 做的重复监听，
 // 但它绑定的参照容器（.main-chat-area）本身并不会滚动，导致这套监听只要"加载提示条一显示出来"就会误触发，
 // 跟用户有没有真的滑动到顶部/底部没有关系，会引发连环自动加载、把用户拽到意料之外的位置。已确认删除，不会影响功能。
+
+// Amoret text sync pilot, only on the isolated development branch.
+// No timers, UI activation or automatic writes. Both devices must restore the
+// same conversation and explicitly enroll before testing with new text.
+window.AmoretTextSyncPilot = Object.freeze({
+    async run(action,expected=null,mutation=null) {
+        if (!['enroll','ensureEnrollment','syncOnce','mutate','mutateCard'].includes(action)) throw Error('Invalid pilot action');
+        if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
+            throw Error('Conversation is not ready');
+        const sid = String(SESSION_ID);
+        if(expected && (expected.localSessionId||expected.conversation)!==sid)throw Error('Conversation changed');
+        const conversation=expected?.conversation||sid;
+        const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
+            import('./amoret-acheron-adapter.mjs'), import('./amoret-text-sync.mjs'), import('./amoret-sync-journal.mjs')
+        ]);
+        return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
+            if (site !== 'acheron' || (expected && expected.userId!==userId)) throw Error('Wrong site or account');
+            const adapter=createAcheronTextAdapter({
+                sessionId:sid,canonicalConversation:conversation,
+                getActive:()=>({sessionId:SESSION_ID,messages,ready:amoretLoadedSession===SESSION_ID && !!SESSION_ID}),
+                persist:async (id,list)=>{
+                    await localforage.setItem(APP_PREFIX+id+'_chatMessages',list);
+                    if(String(SESSION_ID)===id && messages===list) _backupCriticalData();
+                },
+                render:()=>renderMessages(true),
+                getCards:()=>customReplies,
+                persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;},
+                getGroups:()=>window.customReplyGroups||[],
+                persistGroups:async(id,groups)=>{await localforage.setItem(APP_PREFIX+id+'_customReplyGroups',groups);},
+                getProfile:()=>({...settings,partnerPersonas,customReplyGroups:window.customReplyGroups||[]}),
+                persistProfile:async(id,profile,field,value)=>{
+                    if(String(SESSION_ID)!==id)throw Error('会话已切换');
+                    if(field==='partnerPersonas'){partnerPersonas=structuredClone(value);await localforage.setItem(APP_PREFIX+id+'_partnerPersonas',partnerPersonas);}
+                    else if(field==='customReplyGroups'){window.customReplyGroups=structuredClone(value);await localforage.setItem(APP_PREFIX+id+'_customReplyGroups',window.customReplyGroups);}
+                    else{settings[field]=value;await localforage.setItem(APP_PREFIX+id+'_chatSettings',settings);if(String(SESSION_ID)===id){updateUI();manageAutoSendTimer();}}
+                }
+            });
+            const journal=createSyncJournal({userId,site,conversation});
+            const cycle=createTextSyncCycle({site,conversation,transport,adapter,journal});
+            if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
+            if(action==='mutateCard')return cycle.mutateCard(mutation.text,mutation.replacement);
+            if(action==='ensureEnrollment'){
+                if(await journal.read())return {existing:true};
+                if(expected?.checkpointRestore){
+                    const v=amoretVerifiedCheckpoint;
+                    if(!v||v.cp.userId!==userId||v.cp.localSessionId!==sid||v.cp.conversation!==conversation)throw Error('Checkpoint not verified');
+                    const {checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
+                    if(String(SESSION_ID)!==sid||!checkpointBaseline(messages,v.remote,v.cp))throw Error('History changed during checkpoint recovery');
+                    await journal.write(v.cp.journal);
+                    amoretVerifiedCheckpoint=null;
+                    return {restored:true,cursor:v.cp.journal.cursor};
+                }
+                return cycle.enroll();
+            }
+            return action==='enroll'?cycle.enroll():cycle.tick();
+        },{localOnly:action==='mutate'||action==='mutateCard'});
+    }
+});
+
+// Managed background and local text reply guards; untouched until explicit enrollment.
+function amoretScopeFor(sid){
+    const c=window.AmoretTextSyncAuto?.configuration();
+    return c&&(c.localSessionId||c.conversation)===String(sid)?c.conversation:String(sid);
+}
+function amoretManaged() {
+    try { return !!localStorage.getItem('amoret-text-sync-auto-v1:acheron'); }
+    catch (_) { return true; }
+}
+function amoretGuardError(e) {
+    console.warn('[amoret reply guard]',e);
+    if(typeof showNotification==='function')showNotification('同步回复协调暂不可用，请检查网络','warning',3500);
+}
+function amoretGuardedProactiveReply(intervalMs) {
+    if(!amoretManaged())return simulateReply();
+    const sid=SESSION_ID;
+    window.AmoretTextSyncAuto?.background(['acheron',amoretScopeFor(sid)],Math.max(1000,intervalMs),()=>simulateReply(),
+        ()=>!!sid&&SESSION_ID===sid&&amoretLoadedSession===sid).catch(amoretGuardError);
+}
+function amoretGuardedLocalReply(sid,source,wasRemote=false) {
+    if(!amoretManaged())return simulateReply();
+    if(!sid||SESSION_ID!==sid||amoretLoadedSession!==sid||wasRemote)return;
+    // Explicit local companion triggers and unsupported media retain the original
+    // local reply behavior; imported events never enter this send path.
+    if(!source)return simulateReply();
+    if(!messages.includes(source))return;
+    if(source.image||source.replyTo||source.isSticker||source.type!=='normal'||typeof source.text!=='string'||!source.text.trim())return simulateReply();
+    const identity=[amoretScopeFor(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
+    window.AmoretTextSyncAuto?.queueReply(identity,{id:String(source.id),time:new Date(source.timestamp).getTime()},()=>simulateReply(),
+        ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
+        .catch(amoretGuardError);
+}
+let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
+import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
+    const controller=createPilotController({
+        site:'acheron',
+        access:fn=>window.AmoretBackup.withSyncTransport(fn),
+        prepare:async(selection)=>{
+            if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
+            const localSessionId=String(SESSION_ID);
+            return window.AmoretBackup.withSyncTransport(async ({userId})=>{
+                const old=window.AmoretTextSyncAuto?.configuration();
+                if(!selection&&old&&old.userId===userId&&(old.localSessionId||old.conversation)===localSessionId)return {userId,conversation:old.conversation,localSessionId};
+                if(selection){
+                    if(selection.userId!==userId||selection.localSessionId!==localSessionId)throw Error('自动同步会话发生变化');
+                    if(selection.checkpointRestore){
+                        const v=amoretVerifiedCheckpoint;
+                        if(!v||v.cp.userId!==userId||v.cp.localSessionId!==localSessionId||v.cp.conversation!==selection.conversation)throw Error('Checkpoint identity not verified');
+                        return {userId,conversation:v.cp.conversation,localSessionId,checkpointRestore:true};
+                    }
+                    const v=amoretVerifiedLegacy;
+                    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+                    if(!v||v.conversation!==selection.conversation||v.localSessionId!==localSessionId||
+                       !sameMessageBaseline(messages,v.remote,acheronBaseline))throw Error('自动同步历史发生变化');
+                    return {userId,conversation:selection.conversation,localSessionId};
+                }
+                return {userId,conversation:localSessionId,localSessionId};
+            });
+        },
+        isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===(c.localSessionId||c.conversation),
+        resolveReply:async(task,c)=>{
+            const {claimKey}=await import('./amoret-reply-claims.mjs');
+            const source=messages.find(m=>String(m.id)===task.source.id&&new Date(m.timestamp).getTime()===task.source.time&&m.sender==='user');
+            if(!source||source.image||source.replyTo||source.type!=='normal')return null;
+            const identity=[c.conversation,String(source.id),task.source.time,source.sender,source.text];
+            if(await claimKey('reply',identity)!==task.claimKey)return null;
+            return {valid:()=>String(SESSION_ID)===(c.localSessionId||c.conversation)&&amoretLoadedSession===SESSION_ID&&messages.includes(source)&&source.text===identity[4],run:()=>simulateReply()};
+        },
+        run:(action,c)=>window.AmoretTextSyncPilot.run(action,c)
+    });
+    window.AmoretTextSyncAuto=controller;
+    controller.resume();
+}).catch(e=>console.warn('[amoret auto sync]',e));
+
+window.AmoretSyncMutate=async(id,op,value)=>{
+ const c=window.AmoretTextSyncAuto?.configuration();
+ if(!c||String(SESSION_ID)!==(c.localSessionId||c.conversation))return false;
+ const result=await window.AmoretTextSyncPilot.run('mutate',c,{id,op,value});
+ if(result.queued)window.AmoretTextSyncAuto.syncNow();
+ return !!result.queued;
+};
+
+async function amoretPristineFingerprint(){
+    if(!amoretFreshFirstRun||amoretLoadedSession!==SESSION_ID||messages.length||sessionList.length!==1)return null;
+    // No existing setting or chat key is ever overwritten by this restore.
+    // A new session is appended. Ensure the original blank session still exists
+    // and has not accumulated messages, regardless of routine UI cache writes.
+    const id=SESSION_ID;
+    const storedList=await localforage.getItem(APP_PREFIX+'sessionList');
+    const storedMessages=await localforage.getItem(APP_PREFIX+id+'_chatMessages');
+    if(!Array.isArray(storedList)||storedList.length!==1||storedList[0]?.id!==id||
+       (storedMessages!==null&&(!Array.isArray(storedMessages)||storedMessages.length))||
+       SESSION_ID!==id||messages.length)return null;
+    return JSON.stringify([id,storedList.map(x=>x.id)]);
+}
+let amoretRestoredSid=null;
+window.AmoretFreshRestore={
+    async eligible(){
+        if(!amoretFreshFingerprint&&amoretFreshFirstRun)amoretFreshFingerprint=await amoretPristineFingerprint();
+        if(!amoretFreshFingerprint)return null;
+        return await amoretPristineFingerprint()===amoretFreshFingerprint?'confirmed-pristine-v1':null;
+    },
+    async validate(payload){
+        const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
+        planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);
+        return true;
+    },
+    async restore(payload,guard){
+        const {planAcheronRestore,restoreNewAcheronSession}=await import('./amoret-first-restore.mjs');
+        const plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);
+        const result=await restoreNewAcheronSession({plan,prefix:APP_PREFIX,storage:localforage,eligible:()=>window.AmoretFreshRestore.eligible(),guard});
+        amoretFreshFirstRun=false;amoretRestoredSid=result.sid;
+        return result;
+    },
+    afterRestore(){if(amoretRestoredSid){location.replace(location.pathname+location.search+'#'+encodeURIComponent(amoretRestoredSid));location.reload();}}
+};
+
+window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
+    if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)return null;
+    const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
+    const {matchAcheronLegacy}=await import('./amoret-auto-enroll.mjs');
+    amoretVerifiedLegacy=null;amoretVerifiedCheckpoint=null;
+    let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
+    const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
+    if(payload.amoretCheckpoint!==undefined){
+        if(!provenance?.restoredHere||!provenance.userId||plan.sid!==String(SESSION_ID))return null;
+        const {validateCheckpoint,checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
+        const {acheronCanonicalScope}=await import('./amoret-auto-enroll.mjs');
+        const cp=validateCheckpoint(payload.amoretCheckpoint,{site:'acheron',userId:provenance.userId,localSessionId:plan.sid,conversation:acheronCanonicalScope(payload)});
+        if(!checkpointBaseline(messages,remote,cp))return null;
+        amoretVerifiedCheckpoint={cp,remote};
+        return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+    }
+    const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
+    const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});
+    if(match)amoretVerifiedLegacy={...match,remote};
+    return match;
+};
+
+window.AmoretSyncCardChange=async(text,replacement=null)=>{
+ const c=window.AmoretTextSyncAuto?.configuration();
+ if(!c||String(SESSION_ID)!==(c.localSessionId||c.conversation))return false;
+ const result=await window.AmoretTextSyncPilot.run('mutateCard',c,{text,replacement});
+ if(result.queued)window.AmoretTextSyncAuto.syncNow();
+ return !!result.queued;
+};

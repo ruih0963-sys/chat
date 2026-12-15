@@ -1393,8 +1393,12 @@ function _showBatchGroupPicker() {
     };
 }
 
-function deleteItem(index) {
+async function deleteItem(index) {
     if (!confirm('确定删除吗？')) return;
+    if(currentMajorTab==='reply'&&currentSubTab==='custom'){
+        try{if(await window.AmoretSyncCardChange?.(customReplies[index],null)){renderReplyLibrary();return;}}
+        catch(e){showNotification('同步删除暂未完成：'+e.message,'warning');return;}
+    }
     const ctx = _getGroupCtx();
     const item = _tabHasGroups() ? ctx.items[index] : null;
     if (currentMajorTab === 'reply' && currentSubTab === 'custom') customReplies.splice(index, 1);
@@ -1410,7 +1414,7 @@ function deleteItem(index) {
     renderReplyLibrary();
 }
 
-function editItem(index, oldText) {
+async function editItem(index, oldText) {
     let newText;
     if (currentSubTab === 'intros') {
         const parts = oldText.split('|');
@@ -1423,6 +1427,11 @@ function editItem(index, oldText) {
         newText = prompt('修改内容:', oldText);
     }
     if (newText === null || newText.trim() === '') return;
+    if(newText.trim()===oldText)return;
+    if(currentMajorTab==='reply'&&currentSubTab==='custom'){
+        try{if(await window.AmoretSyncCardChange?.(oldText,newText.trim())){renderReplyLibrary();return;}}
+        catch(e){showNotification('同步编辑暂未完成：'+e.message,'warning');return;}
+    }
     if (_tabHasGroups()) {
         const ctx = _getGroupCtx();
         if (ctx.groups) {
