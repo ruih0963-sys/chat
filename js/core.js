@@ -3602,12 +3602,12 @@ function amoretGuardedProactiveReply(intervalMs) {
 }
 function amoretGuardedLocalReply(sid,source,wasRemote=false) {
     if(!amoretManaged())return simulateReply();
-    if(!source) return; // companion/virtual trigger not supported in this pilot
-    if(wasRemote)return;
-    if(source.image || source.replyTo || source.type!=='normal') {
-        if(typeof showNotification==='function')showNotification('同步试验仅支持本机发送的普通文字回复','warning',2500);
-        return;
-    }
+    if(!sid||SESSION_ID!==sid||amoretLoadedSession!==sid||wasRemote)return;
+    // Explicit local companion triggers and unsupported media retain the original
+    // local reply behavior; imported events never enter this send path.
+    if(!source)return simulateReply();
+    if(!messages.includes(source))return;
+    if(source.image||source.replyTo||source.isSticker||source.type!=='normal'||typeof source.text!=='string'||!source.text.trim())return simulateReply();
     const identity=[String(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
     window.AmoretTextSyncAuto?.queueReply(identity,{id:String(source.id),time:new Date(source.timestamp).getTime()},()=>simulateReply(),
         ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
