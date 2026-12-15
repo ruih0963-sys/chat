@@ -3540,8 +3540,8 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // No timers, UI activation or automatic writes. Both devices must restore the
 // same conversation and explicitly enroll before testing with new text.
 window.AmoretTextSyncPilot = Object.freeze({
-    async run(action,expected=null) {
-        if (!['enroll','ensureEnrollment','syncOnce'].includes(action)) throw Error('Invalid pilot action');
+    async run(action,expected=null,mutation=null) {
+        if (!['enroll','ensureEnrollment','syncOnce','mutate'].includes(action)) throw Error('Invalid pilot action');
         if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
             throw Error('Conversation is not ready');
         const sid = String(SESSION_ID);
@@ -3558,13 +3558,16 @@ window.AmoretTextSyncPilot = Object.freeze({
                     await localforage.setItem(APP_PREFIX+id+'_chatMessages',list);
                     if(String(SESSION_ID)===id && messages===list) _backupCriticalData();
                 },
-                render:()=>renderMessages(true)
+                render:()=>renderMessages(true),
+                getCards:()=>customReplies,
+                persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;}
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
             const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
+            if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
             if(action==='ensureEnrollment')return (await journal.read())?{existing:true}:cycle.enroll();
             return action==='enroll'?cycle.enroll():cycle.tick();
-        });
+        },{localOnly:action==='mutate'});
     }
 });
 
@@ -3619,3 +3622,11 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     window.AmoretTextSyncAuto=controller;
     controller.resume();
 }).catch(e=>console.warn('[amoret auto sync]',e));
+
+window.AmoretSyncMutate=async(id,op,value)=>{
+ const c=window.AmoretTextSyncAuto?.configuration();
+ if(!c||String(SESSION_ID)!==c.conversation)return false;
+ const result=await window.AmoretTextSyncPilot.run('mutate',c,{id,op,value});
+ if(result.queued)window.AmoretTextSyncAuto.syncNow();
+ return !!result.queued;
+};
