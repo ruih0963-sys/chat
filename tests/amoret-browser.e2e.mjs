@@ -161,7 +161,10 @@ try{
  const c=await openDevice('3'.repeat(32),false);
  const restored=await c.evaluate(()=>window.AmoretBackup.firstRestore());
  assert.equal(restored.state,'restored','pristine device must restore actual exported history');
- await c.evaluate(()=>window.AmoretFreshRestore.afterRestore()).catch(e=>{if(!/context was destroyed|navigation/i.test(String(e)))throw e;});
+ await Promise.all([
+   c.waitForEvent('load',{timeout:90000}),
+   c.evaluate(()=>window.AmoretFreshRestore.afterRestore()).catch(e=>{if(!/context was destroyed|navigation/i.test(String(e)))throw e;})
+ ]);
  await c.waitForFunction(s=>!!window.AmoretTextSyncAuto&&(s==='acheron'?typeof amoretLoadedSession!=='undefined'&&amoretLoadedSession==='amoret-e2e-fixture':!!window.__eunoia?.db?.ready&&!!window.__eunoia.db.prepare("SELECT id FROM chat_messages WHERE text='fixture history'").get()),site,{timeout:90000});
  assert.deepEqual(await texts(c),['fixture history']);
  await c.evaluate(()=>window.AmoretBackup.maybeAutoSync());
