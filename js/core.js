@@ -1063,7 +1063,7 @@ function manageAutoSendTimer() {
         
         autoSendTimer = setInterval(() => {
             if (!document.body.classList.contains('batch-favorite-mode')) {
-                simulateReply(); 
+                amoretGuardedProactiveReply(intervalMs);
             }
         }, intervalMs);
     }
@@ -2593,9 +2593,11 @@ if (!isBatchMode && type === 'normal') {
             }
 
             // 排队回复
+            const amoretReplySession = SESSION_ID;
+            const amoretReplySource = isUserMessage ? messages.slice().reverse().find(m => m.sender === 'user') : null;
             window._pendingReplyTimer = setTimeout(() => {
                 window._pendingReplyTimer = null;
-                simulateReply();
+                amoretGuardedLocalReply(amoretReplySession,amoretReplySource);
                 // 清除陪伴静默标志：延迟清除，确保 simulateReply 内部所有消息都已取到 recentUserMsgs 之后再清
                 setTimeout(() => { window._companionSilentTrigger = false; }, (settings.replyDelayMax || 3000) + 500);
             }, randomDelay);
@@ -3533,16 +3535,17 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // No timers, UI activation or automatic writes. Both devices must restore the
 // same conversation and explicitly enroll before testing with new text.
 window.AmoretTextSyncPilot = Object.freeze({
-    async run(action) {
-        if (!['enroll','syncOnce'].includes(action)) throw Error('Invalid pilot action');
+    async run(action,expected=null) {
+        if (!['enroll','ensureEnrollment','syncOnce'].includes(action)) throw Error('Invalid pilot action');
         if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
             throw Error('Conversation is not ready');
         const sid = String(SESSION_ID);
+        if(expected && expected.conversation!==sid)throw Error('Conversation changed');
         const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
             import('./amoret-acheron-adapter.mjs'), import('./amoret-text-sync.mjs'), import('./amoret-sync-journal.mjs')
         ]);
         return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
-            if (site !== 'acheron') throw Error('Wrong site');
+            if (site !== 'acheron' || (expected && expected.userId!==userId)) throw Error('Wrong site or account');
             const adapter=createAcheronTextAdapter({
                 sessionId:sid,
                 getActive:()=>({sessionId:SESSION_ID,messages,ready:amoretLoadedSession===SESSION_ID && !!SESSION_ID}),
@@ -3554,7 +3557,51 @@ window.AmoretTextSyncPilot = Object.freeze({
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
             const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
+            if(action==='ensureEnrollment')return (await journal.read())?{existing:true}:cycle.enroll();
             return action==='enroll'?cycle.enroll():cycle.tick();
         });
     }
 });
+
+// Managed background and local text reply guards; untouched until explicit enrollment.
+function amoretManaged() {
+    try { return !!localStorage.getItem('amoret-text-sync-auto-v1:acheron'); }
+    catch (_) { return true; }
+}
+function amoretGuardError(e) {
+    console.warn('[amoret reply guard]',e);
+    if(typeof showNotification==='function')showNotification('同步回复协调暂不可用，请检查网络','warning',3500);
+}
+function amoretGuardedProactiveReply(intervalMs) {
+    if(!amoretManaged())return simulateReply();
+    const sid=SESSION_ID;
+    window.AmoretTextSyncAuto?.background(['acheron',String(sid)],Math.max(1000,intervalMs),()=>simulateReply(),
+        ()=>!!sid&&SESSION_ID===sid&&amoretLoadedSession===sid).catch(amoretGuardError);
+}
+function amoretGuardedLocalReply(sid,source) {
+    if(!amoretManaged())return simulateReply();
+    if(!source) return; // companion/virtual trigger not supported in this pilot
+    if(source._amoretSyncOrigin || source.image || source.replyTo || source.type!=='normal') {
+        if(typeof showNotification==='function')showNotification('同步试验仅支持本机发送的普通文字回复','warning',2500);
+        return;
+    }
+    const identity=[String(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
+    window.AmoretTextSyncAuto?.reply(identity,()=>simulateReply(),
+        ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source)&&!source._amoretSyncOrigin)
+        .catch(amoretGuardError);
+}
+import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
+    const controller=createPilotController({
+        site:'acheron',
+        access:fn=>window.AmoretBackup.withSyncTransport(fn),
+        prepare:async()=>{
+            if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
+            const conversation=String(SESSION_ID);
+            return window.AmoretBackup.withSyncTransport(({userId})=>({userId,conversation}));
+        },
+        isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===c.conversation,
+        run:(action,c)=>window.AmoretTextSyncPilot.run(action,c)
+    });
+    window.AmoretTextSyncAuto=controller;
+    controller.resume();
+}).catch(e=>console.warn('[amoret auto sync]',e));
