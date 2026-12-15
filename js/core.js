@@ -3728,13 +3728,18 @@ window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
     let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
     const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
     if(payload.amoretCheckpoint!==undefined){
-        if(!provenance?.restoredHere||!provenance.userId||plan.sid!==String(SESSION_ID))return null;
+        if(!provenance?.userId)return null;
         const {validateCheckpoint,checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
         const {acheronCanonicalScope}=await import('./amoret-auto-enroll.mjs');
         const cp=validateCheckpoint(payload.amoretCheckpoint,{site:'acheron',userId:provenance.userId,localSessionId:plan.sid,conversation:acheronCanonicalScope(payload)});
-        if(!checkpointBaseline(messages,remote,cp))return null;
-        amoretVerifiedCheckpoint={cp,remote};
-        return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+        // A checkpoint can identify an established peer without importing its
+        // journal. Only an exact fresh restore is allowed to inherit its cursor.
+        if(provenance.restoredHere&&plan.sid===String(SESSION_ID)&&checkpointBaseline(messages,remote,cp)){
+            amoretVerifiedCheckpoint={cp,remote};
+            return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+        }
+        // Continue with shared-history verification below. Existing local data,
+        // outbox and cursor must remain independent of the backup device.
     }
     const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
     const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});

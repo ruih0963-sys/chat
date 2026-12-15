@@ -175,20 +175,32 @@
     if(autoEnrolling||!ctl?.autoEligible()||!siteAdapter?.matchScope)return {state:'not-eligible'};
     autoEnrolling=true;
     try{
-      const snapshot=await lock(async()=>{
+      const candidates=await lock(async()=>{
         let c=await config();if(!c?.key||!c.session)return null;
         c=await refresh(c);
         const rows=snapshots(await list(c));
-        const row=(c.firstRestore&&rows.find(x=>x.name===c.firstRestore))||rows[0];
-        if(!row)return null;
-        const path=c.session.user.id+'/'+SITE+'/'+row.name;
-        const blob=await unseal(await download(c,path),c.key,path);
-        if(blob.size>100*1024*1024)throw Error('备份过大，无法自动验证同步范围');
-        return {userId:c.session.user.id,restoredHere:c.firstRestore===row.name,payload:JSON.parse((await blob.text()).replace(/^\uFEFF/,''))};
+        const restored=rows.find(x=>x.name===c.firstRestore);
+        return {userId:c.session.user.id,rows:[...(restored?[restored]:[]),...rows.filter(x=>x!==restored)].slice(0,5)};
       });
-      if(!snapshot)return {state:'no-backup'};
-      const selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
+      if(!candidates?.rows.length)return {state:'no-backup'};
+      let selection=null;
+      for(const row of candidates.rows){
+        if(!ctl.autoEligible())return {state:'not-eligible'};
+        try{
+          const snapshot=await lock(async()=>{
+            let c=await config();if(c?.session.user.id!==candidates.userId||!c.key)return null;
+            c=await refresh(c);
+            const path=c.session.user.id+'/'+SITE+'/'+row.name;
+            const blob=await unseal(await download(c,path),c.key,path);
+            if(blob.size>100*1024*1024)return null;
+            return {userId:c.session.user.id,restoredHere:c.firstRestore===row.name,payload:JSON.parse((await blob.text()).replace(/^\uFEFF/,''))};
+          });
+          if(snapshot)selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
+          if(selection)break;
+        }catch(e){console.warn('[amoret candidate backup unavailable]',e);}
+      }
       if(!selection)return {state:'baseline-not-matched'};
+      const snapshot={userId:candidates.userId};
       if(!ctl.autoEligible())return {state:'not-eligible'};
       const current=await config();
       if(current?.session.user.id!==snapshot.userId)return {state:'account-changed'};
