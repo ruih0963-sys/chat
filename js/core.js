@@ -2075,6 +2075,14 @@ const addMessage = (message) => {
     // 追没追上底部，要在"往数组里塞新消息、改动滚动高度"之前就先判断好，不然滚动高度已经变了，判断就不准了
     const wasCaughtUp = _isCaughtUpToLatest();
     messages.push(message);
+    // Local send/reply changes should wake the enrolled conversation immediately.
+    // Imported messages bypass addMessage, so no sync echo is introduced.
+    queueMicrotask(()=>{
+        try{
+            const c=window.AmoretTextSyncAuto?.configuration();
+            if(c&&!c.paused&&(c.localSessionId||c.conversation)===String(SESSION_ID))window.AmoretTextSyncAuto.syncNow();
+        }catch(e){console.warn('[amoret message wake]',e);}
+    });
     
     if (wasEmpty) {
         DOMElements.emptyState.style.display = 'none';
