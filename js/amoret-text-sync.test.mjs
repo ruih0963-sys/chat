@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {createTextSyncCycle,makeTextEvent} from './amoret-text-sync.mjs';
+import {createSyncTransport} from './amoret-sync-transport.mjs';
+if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto});
+const uid='00000000-0000-4000-8000-000000000001';
+function journal(){
+ let state;
+ return {read:async()=>structuredClone(state),write:async x=>{state=structuredClone(x);}};
+}
+async function network(site){
+ const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ const rows=[];let lose=false;
+ const request=async(path,options={})=>{
+  const p=new URL(path,'https://example.invalid').searchParams;
+  if(options.method==='POST'){
+   const row=options.body;
+   if(!rows.some(x=>x.event_id===row.event_id&&x.site===row.site))rows.push({...row,seq:rows.length+1});
+   if(lose){lose=false;throw Error('offline after upload');}
+   return {};
+  }
+  const s=p.get('site')?.slice(3), id=p.get('event_id')?.slice(3), after=Number(p.get('seq')?.slice(3)||0);
+  return {json:async()=>rows.filter(r=>r.site===s&&(!id||r.event_id===id)&&r.seq>after).slice(0,Number(p.get('limit')))};
+ };
+ return {rows,lose:()=>{lose=true},transport:()=>createSyncTransport({site,userId:uid,key,request})};
+}
+async function runTest(site,conversation,makeDevice){
+ const net=await network(site);
+ const a=makeDevice(),b=makeDevice();
+ const ja=journal(),jb=journal();
+ const ac=createTextSyncCycle({site,conversation,transport:net.transport(),adapter:a.adapter,journal:ja});
+ const bc=createTextSyncCycle({site,conversation,transport:net.transport(),adapter:b.adapter,journal:jb});
+ assert.deepEqual(await ac.enroll(),{baseline:1});
+ assert.deepEqual(await bc.enroll(),{baseline:1});
+ assert.equal(net.rows.length,0);
+ a.send('手机新消息');
+ b.send('电脑新消息');
+ net.lose();
+ await assert.rejects(ac.tick(),/offline/);
+ assert.equal((await ja.read()).outbox.length,1);
+ await bc.tick();
+ await ac.tick();
+ await bc.tick();
+ assert.equal(net.rows.length,2);
+ assert.deepEqual(a.texts().sort(),['手机新消息','电脑新消息','旧消息'].sort());
+ assert.deepEqual(b.texts().sort(),a.texts().sort());
+ await ac.tick();await bc.tick();
+ assert.equal(net.rows.length,2);
+ assert.equal(a.texts().length,3);
+ assert.equal(b.texts().length,3);
+ a.send('断网后补齐');
+ await ac.tick();
+ b.failNextSave();
+ const old=(await jb.read()).cursor;
+ await assert.rejects(bc.tick(),/flush failed/);
+ assert.equal((await jb.read()).cursor,old);
+ await bc.tick();
+ assert.equal(b.texts().filter(x=>x==='断网后补齐').length,1);
+ assert.equal(net.rows.length,3);
+}
+import {createAcheronTextAdapter} from './amoret-acheron-adapter.mjs';
+const site='acheron',conversation='restored-session';
+const makeDevice=()=>{
+ let fail=false;
+ const messages=[{id:100,sender:'user',type:'normal',text:'旧消息',timestamp:new Date(1000)}];
+ const adapter=createAcheronTextAdapter({sessionId:conversation,getActive:()=>({sessionId:conversation,messages,ready:true}),
+   persist:async()=>{if(fail){fail=false;throw Error('flush failed');}}});
+ let id=200;
+ return {adapter,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
+   texts:()=>messages.map(x=>x.text),failNextSave:()=>{fail=true;}};
+};
+test('Acheron: two restored devices, simultaneous IDs, offline retry and durable cursor',()=>runTest(site,conversation,makeDevice));
+test('Acheron: non-plain or wrong-session events must not write',async()=>{
+ const d=makeDevice();
+ const p=await makeTextEvent({site,conversation,sender:'user',text:'<img>',time:2000,sourceId:'999'});
+ await assert.rejects(d.adapter.apply(p),/Unsupported/);
+ assert.equal(d.texts().length,1);
+});
