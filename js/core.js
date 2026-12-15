@@ -3609,10 +3609,13 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
-        prepare:async()=>{
+        prepare:async(selection)=>{
             if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
             const conversation=String(SESSION_ID);
-            return window.AmoretBackup.withSyncTransport(({userId})=>({userId,conversation}));
+            return window.AmoretBackup.withSyncTransport(({userId})=>{
+                if(selection&&(selection.userId!==userId||selection.conversation!==conversation))throw Error('自动同步会话发生变化');
+                return {userId,conversation};
+            });
         },
         isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===c.conversation,
         resolveReply:async(task,c)=>{
@@ -3665,4 +3668,14 @@ window.AmoretFreshRestore={
         return result;
     },
     afterRestore(){if(amoretRestoredSid){location.replace(location.pathname+location.search+'#'+encodeURIComponent(amoretRestoredSid));location.reload();}}
+};
+
+window.AmoretFreshRestore.matchScope=async payload=>{
+    if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)return null;
+    const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
+    const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
+    let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
+    if(plan.sid!==String(SESSION_ID))return null;
+    const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
+    return sameMessageBaseline(messages,remote,acheronBaseline)?{conversation:plan.sid}:null;
 };
