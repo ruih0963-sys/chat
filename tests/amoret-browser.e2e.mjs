@@ -144,7 +144,12 @@ try{
  const legacy=await openDevice('4'.repeat(32),false);
  const localId=await legacy.evaluate(async json=>{
    const id=String(SESSION_ID);
-   await window.ChatBackup.applyBackupToStorage(JSON.parse(json.replace(/^\uFEFF/,'')));
+   const backup=JSON.parse(json.replace(/^\uFEFF/,''));
+   backup.localStorage=backup.localStorage||{};
+   backup.localStorage['amoret-text-sync-auto-v1:acheron']=JSON.stringify({site:'acheron',userId:'other-device',conversation:'wrong-scope',paused:false});
+   backup.localStorage['amoret-text-sync-auto-v1:acheron:replies']='[{"invalid":"old device queue"}]';
+   await window.ChatBackup.applyBackupToStorage(backup);
+   if(localStorage.getItem('amoret-text-sync-auto-v1:acheron')||localStorage.getItem('amoret-text-sync-auto-v1:acheron:replies'))throw Error('Device-local controls were imported');
    return id;
  },payload);
  assert.notEqual(localId,'amoret-e2e-fixture');
