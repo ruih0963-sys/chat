@@ -166,6 +166,26 @@
       return result;
     });
   }
+  async function scopeHash(userId,conversation){
+    const bytes=await crypto.subtle.digest('SHA-256',enc.encode(JSON.stringify([userId,SITE,'scope:'+conversation])));
+    return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  // The account-private status identifies an active peer without exposing
+  // the conversation ID or any message text to the status table.
+  async function peerScope(userId,manual){
+    const c=await config();
+    if(c?.session.user.id!==userId)return null;
+    const query=new URLSearchParams({select:'scope_hash',site:'eq.'+SITE,state:'in.(ready,syncing)',
+      observed_at:'gt.'+new Date(Date.now()-86400000).toISOString()});
+    const peers=await (await request('/rest/v1/amoret_sync_health?'+query,{token:c.session.access_token,timeout:8000})).json();
+    const scopes=new Set(peers.map(r=>r.scope_hash).filter(h=>/^[a-f0-9]{64}$/.test(h)));
+    if(scopes.size!==1)return null;
+    const [target]=scopes;
+    return withSyncTransport(async ({transport,userId:actual})=>{
+      if(actual!==userId)return null;
+      return window.AmoretFreshRestore.matchPeer({transport,userId,target,manual,scopeHash});
+    });
+  }
   let autoEnrolling=false;
   // Default activation is safe only for a conversation whose identity and
   // baseline match an authenticated backup. Never auto-enroll an unrelated
@@ -188,7 +208,8 @@
         return {userId:c.session.user.id,restoredHere:c.firstRestore===row.name,payload:JSON.parse((await blob.text()).replace(/^\uFEFF/,''))};
       });
       if(!snapshot)return {state:'no-backup'};
-      const selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
+      let selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
+      if(!selection&&siteAdapter.matchPeer)selection=await peerScope(snapshot.userId,manual);
       if(!selection)return {state:'baseline-not-matched'};
       if(ctl.configuration()||(!manual&&!ctl.autoEligible()))return {state:'not-eligible'};
       const current=await config();
@@ -311,6 +332,8 @@
     syncBox.style.cssText='border-top:1px solid #d7b0c3;margin-top:12px;padding-top:12px';
     const syncTitle=document.createElement('h4');syncTitle.textContent='双设备同步（试验版）';syncBox.append(syncTitle);
     syncBox.append(paragraph('登录后会自动检查同一份备份与会话身份，确认匹配时自动开启；不匹配时保留本地记录。暂停或关闭后不会自动开启。'));
+    const peerCode=paragraph('');syncBox.append(peerCode);
+    let displayedScope=null;
     const syncStatus=paragraph('读取同步状态…');syncStatus.setAttribute('role','status');syncBox.append(syncStatus);
     const selection=document.createElement('select');selection.style.cssText='width:100%;padding:8px;margin:6px 0;border:1px solid #d7b0c3;border-radius:8px;background:#fff;color:#352330';
     let selectedReady=SITE==='acheron';
@@ -347,8 +370,15 @@
       try{
         const x=ctl();if(!x){syncStatus.textContent='同步模块正在加载';enableBtn.disabled=true;return;}
         const st=x.status(),cfg=x.configuration();
+        if(displayedScope!==(cfg?.conversation||null)){
+          displayedScope=cfg?.conversation||null;
+          peerCode.textContent='';
+          if(displayedScope&&cfg.userId===c.session.user.id)scopeHash(cfg.userId,displayedScope).then(hash=>{
+            if(displayedScope===cfg.conversation)peerCode.textContent='会话核对码 '+hash.slice(0,8).toUpperCase();
+          });
+        }
         const names={off:'未运行',ready:'已启用',syncing:'正在同步',offline:'离线，等待联网',retry:'暂时失败，自动重试'};
-        const pending=autoEnrolling?'正在核对备份':localStorage.getItem('amoret-text-sync-auto-v1:'+SITE+':disabled')?'本机已关闭同步，点击下方按钮重新开启':autoDiagnostic==='baseline-not-matched'?'备份与当前会话不匹配':'尚未加入同步';
+        const pending=autoEnrolling?'正在核对备份':localStorage.getItem('amoret-text-sync-auto-v1:'+SITE+':disabled')?'本机已关闭同步，点击下方按钮重新开启':autoDiagnostic==='baseline-not-matched'?'未匹配到共同记录，请打开另一端同步面板，再点击下方按钮核对会话':'尚未加入同步';
         syncStatus.textContent=(!cfg?pending:cfg.paused?'已暂停':names[st.state]||st.state)+(st.lastSuccess?' · 上次成功 '+new Date(st.lastSuccess).toLocaleTimeString():'')+
           ' · 待回复 '+st.replies.pending+' · 待核对 '+st.replies.uncertain+(st.error?' · '+st.error:'');
         enableBtn.textContent=cfg?'恢复自动同步':'开启自动同步';enableBtn.disabled=st.enabled||(!selectedReady&&!cfg);pauseBtn.disabled=!st.enabled;nowBtn.disabled=!st.enabled||st.busy;offBtn.disabled=!cfg;
@@ -393,6 +423,26 @@
     }catch(e){console.debug('[amoret diagnostics] unavailable');}
     finally{diagnosticBusy=false;}
   }
+  // Check the cloud sequence without rehashing or rewriting the entire local
+  // conversation on every foreground poll. The normal cycle still verifies,
+  // decrypts and persists every event, and handles offline retries.
+  let probing=false;
+  async function checkForMessages(){
+    if(probing||document.hidden||navigator.onLine===false)return;
+    const ctl=window.AmoretTextSyncAuto,st=ctl?.status();
+    const cursor=st?.result?.cursor;
+    if(!st?.enabled||st.busy||st.state!=='ready'||!Number.isSafeInteger(cursor))return;
+    probing=true;
+    try{
+      const c=current;
+      if(!c?.session||c.session.user.id!==st.scope.userId||c.session.expires_at<=Date.now())return;
+      const rows=await (await request('/rest/v1/amoret_sync_events?select=seq&site=eq.'+SITE+'&seq=gt.'+cursor+'&limit=1',
+        {token:c.session.access_token,timeout:4000})).json();
+      const latest=ctl.status();
+      if(rows.length&&latest.scope===st.scope&&latest.enabled&&!latest.busy&&latest.result?.cursor===cursor)ctl.syncNow();
+    }catch(_){/* The periodic full cycle handles network and auth errors. */}
+    finally{probing=false;}
+  }
   function start(build) {
     adapter=build;if(started)return;started=true;
     // Only opt-in users are scheduled. Never navigate, reload, restore or touch chat state.
@@ -408,6 +458,7 @@
     setInterval(tryAuto,60000);
     setTimeout(reportSyncHealth,10000);
     setInterval(reportSyncHealth,30000);
+    setInterval(checkForMessages,1500);
     window.addEventListener('online',tryAuto);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)tryAuto();});
     setTimeout(()=>runBackup(),30000);
@@ -422,7 +473,7 @@
     return lock(async()=>{
       const c=localOnly?await config():await refresh(await config());
       if(!c?.session||!c.key)throw Error('Missing encryption key');
-      const {createSyncTransport}=await import('./amoret-sync-transport.mjs');
+      const {createSyncTransport}=await import('./amoret-sync-transport.mjs?v=20261215-live5');
       const transport=createSyncTransport({site:SITE,userId:c.session.user.id,key:c.key,
         request:(path,options={})=>{if(localOnly)throw Error('Local-only sync operation');return request(path,{...options,token:c.session.access_token,timeout:30000});}});
       const {createReplyClaims}=await import('./amoret-reply-claims.mjs');

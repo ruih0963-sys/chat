@@ -3561,7 +3561,7 @@ window.AmoretTextSyncPilot = Object.freeze({
         if(expected && (expected.localSessionId||expected.conversation)!==sid)throw Error('Conversation changed');
         const conversation=expected?.conversation||sid;
         const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
-            import('./amoret-acheron-adapter.mjs?v=20261215-sync4'), import('./amoret-text-sync.mjs?v=20261215-sync4'), import('./amoret-sync-journal.mjs')
+            import('./amoret-acheron-adapter.mjs?v=20261215-live5'), import('./amoret-text-sync.mjs?v=20261215-live5'), import('./amoret-sync-journal.mjs')
         ]);
         return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
             if (site !== 'acheron' || (expected && expected.userId!==userId)) throw Error('Wrong site or account');
@@ -3635,8 +3635,8 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
     return simulateReply();
 }
 
-let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
-import('./amoret-sync-controller.mjs?v=20261215-sync4').then(({createPilotController})=>{
+let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null,amoretVerifiedPeer=null;
+import('./amoret-sync-controller.mjs?v=20261215-live5').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',localReplies:true,
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
@@ -3648,6 +3648,13 @@ import('./amoret-sync-controller.mjs?v=20261215-sync4').then(({createPilotContro
                 if(!selection&&old&&old.userId===userId&&(old.localSessionId||old.conversation)===localSessionId)return {userId,conversation:old.conversation,localSessionId};
                 if(selection){
                     if(selection.userId!==userId||selection.localSessionId!==localSessionId)throw Error('自动同步会话发生变化');
+                    if(selection.peer){
+                        const v=amoretVerifiedPeer;
+                        if(!v||v.userId!==userId||v.localSessionId!==localSessionId||v.conversation!==selection.conversation||
+                           v.list!==messages||!v.valid())throw Error('会话已变化，请重新核对');
+                        amoretVerifiedPeer=null;
+                        return {userId,conversation:v.conversation,localSessionId};
+                    }
                     if(selection.checkpointRestore){
                         const v=amoretVerifiedCheckpoint;
                         if(!v||v.cp.userId!==userId||v.cp.localSessionId!==localSessionId||v.cp.conversation!==selection.conversation)throw Error('Checkpoint identity not verified');
@@ -3718,6 +3725,44 @@ window.AmoretFreshRestore={
         return result;
     },
     afterRestore(){if(amoretRestoredSid){location.replace(location.pathname+location.search+'#'+encodeURIComponent(amoretRestoredSid));location.reload();}}
+};
+
+// A backup can be older than both devices or belong to another local session.
+// Only trust the enrolled peer's stream after decrypting it under this account.
+window.AmoretFreshRestore.matchPeer=async ({transport,userId,target,manual,scopeHash})=>{
+    amoretVerifiedPeer=null;
+    if(!SESSION_ID||amoretLoadedSession!==SESSION_ID||!messages.length)return null;
+    const localSessionId=String(SESSION_ID),list=messages;
+    const {verifyTextEvent}=await import('./amoret-text-sync.mjs?v=20261215-live5');
+    const {peerAnchors}=await import('./amoret-auto-enroll.mjs?v=20261215-live5');
+    const index=new Map(list.map(m=>[String(m.id),m])),known=new Map(),anchors=new Map();
+    let cursor=0,conversation=null,confirmed=false;
+    for(let page=0;page<15;page++){
+        const result=await transport.pull(cursor);
+        if(list!==messages||String(SESSION_ID)!==localSessionId)return null;
+        for(const {payload:p} of result.events){
+            if(p.kind!=='message.text.append'||!/^[a-zA-Z0-9_-]{1,100}$/.test(p.conversation))continue;
+            if(!known.has(p.conversation))known.set(p.conversation,await scopeHash(userId,p.conversation));
+            if(known.get(p.conversation)!==target)continue;
+            await verifyTextEvent('acheron',p);
+            conversation=p.conversation;
+            if(peerAnchors(index,p))anchors.set(p.sourceId,p);
+            if(anchors.size>=3)break;
+        }
+        if(anchors.size>=3||!result.hasMore)break;
+        cursor=result.nextCursor;
+    }
+    if(!conversation)return null;
+    if(anchors.size<3){
+        if(!manual)return null;
+        const code=prompt('无法自动核对共同消息。请确认另一端是同一角色，输入其双设备同步面板上的 8 位会话核对码。继续会合并两端支持的历史消息并同步设置。');
+        if(!code||code.trim().toLowerCase()!==target.slice(0,8))return null;
+        confirmed=true;
+    }
+    const valid=()=>confirmed||[...anchors.values()].every(p=>list.includes(index.get(p.sourceId))&&peerAnchors(index,p));
+    const selection={conversation,localSessionId,peer:true};
+    amoretVerifiedPeer={...selection,userId,list,valid};
+    return selection;
 };
 
 window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{

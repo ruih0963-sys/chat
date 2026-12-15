@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+import {createHash,createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
@@ -33,6 +33,7 @@ async function mock(route){
  if(cloudUnavailable)return reply({message:'simulated offline'},503);
  const body=request.method()==='POST'?request.postDataJSON():null;
  if(u.pathname==='/rest/v1/amoret_sync_health'){
+  if(!body)return reply([{scope_hash:createHash('sha256').update(JSON.stringify([uid,site,'scope:amoret-e2e-fixture'])).digest('hex')}]);
   assert.deepEqual(Object.keys(body).sort(),['site','device_hash','scope_hash','state','reason','cursor','sent','received','platform','observed_at'].sort());
   assert.equal(body.site,site);assert.match(body.device_hash,/^[a-f0-9]{64}$/);
   if(body.scope_hash!==null)assert.match(body.scope_hash,/^[a-f0-9]{64}$/);
@@ -40,12 +41,14 @@ async function mock(route){
  }
  if(u.pathname==='/rest/v1/amoret_sync_events'){
   if(body){
-   assert.equal(body.site,site);assert.ok(!('user_id' in body));assert.ok(typeof body.envelope==='string');
-   if(!rows.some(r=>r.event_id===body.event_id&&r.site===body.site))rows.push({...body,seq:rows.length+1});
+   for(const item of [body].flat()){
+    assert.equal(item.site,site);assert.ok(!('user_id' in item));assert.ok(typeof item.envelope==='string');
+    if(!rows.some(r=>r.event_id===item.event_id&&r.site===item.site))rows.push({...item,seq:rows.length+1});
+   }
    return reply([]);
   }
   const id=u.searchParams.get('event_id')?.slice(3),after=Number(u.searchParams.get('seq')?.slice(3)||0);
-  return reply(rows.filter(r=>r.site===site&&(!id||r.event_id===id)&&r.seq>after).slice(0,Number(u.searchParams.get('limit')||100)));
+  return reply(rows.filter(r=>r.site===site&&(!id||r.event_id===id||id.slice(1,-1).split(',').includes(r.event_id))&&r.seq>after).slice(0,Number(u.searchParams.get('limit')||100)));
  }
  if(u.pathname==='/rest/v1/amoret_sync_claims'){
   if(body){const k=body.site+'/'+body.claim_key;if(claims.has(k))return reply([]);claims.set(k,body.token);return reply([{token:body.token}]);}
@@ -265,6 +268,24 @@ try{
  assert.ok(!joined.checkpointRestore);
  await sync(a);
  assert.ok((await texts(a)).includes('phone only'));
+ // Backup has none of the recent common messages. Rejoin using authenticated
+ // cloud events, even with a different local session and unrelated older rows.
+ const common=await a.evaluate(()=>{
+   const rows=Array.from({length:3},(_,i)=>({id:1200+i,timestamp:new Date(12000+i),type:'normal',text:'shared '+i,sender:'user'}));
+   messages.push(...rows);
+   return rows;
+ });
+ await sync(a);
+ const peer=await openDevice('8'.repeat(32),false);
+ await peer.evaluate(common=>{messages=common.slice(0,2);},common);
+ assert.equal((await peer.evaluate(()=>window.AmoretBackup.maybeAutoSync())).state,'baseline-not-matched');
+ await peer.evaluate(m=>messages.push(m),common[2]);
+ assert.equal((await peer.evaluate(()=>window.AmoretBackup.maybeAutoSync())).state,'started');
+ await peer.waitForFunction(()=>window.AmoretTextSyncAuto.status().lastSuccess);
+ const recovered=await peer.evaluate(()=>{window.AmoretTextSyncAuto.pause();return window.AmoretTextSyncAuto.configuration();});
+ assert.equal(recovered.conversation,cp.conversation);
+ assert.notEqual(recovered.localSessionId,cp.conversation);
+ for(const m of common)assert.equal((await texts(peer)).filter(t=>t===m.text).length,1);
  snapshot=null;
  const first=await a.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));
  const second=await b.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));
@@ -277,6 +298,12 @@ try{
  },site);
  assert.equal(await b.evaluate(()=>window.AmoretTextSyncAuto.configuration().paused),true);
  assert.equal(await b.evaluate(()=>window.AmoretTextSyncAuto.status().enabled),false);
+ // Start the other device once and let foreground sync deliver new messages.
+ await a.evaluate(async s=>{
+   const id=s==='ashveil'?window.__eunoia.db.prepare("SELECT id FROM contacts WHERE kind='person' ORDER BY id LIMIT 1").get().id:undefined;
+   await window.AmoretTextSyncAuto.start(id);
+ },site);
+ await a.waitForFunction(()=>window.AmoretTextSyncAuto.status().state==='ready');
  // Exercise actual send path, not an injected database row.
  await b.evaluate(async s=>{
    const ctl=window.AmoretTextSyncAuto;
@@ -293,13 +320,22 @@ try{
  },site);
  await b.waitForFunction(s=>s==='acheron'?messages.some(m=>m.text==='real send path regression'):!!window.__eunoia.db.prepare("SELECT id FROM chat_messages WHERE text='real send path regression'").get(),site,{timeout:30000});
  let received=false;
- for(let i=0;i<40;i++){
-   await sync(a);
+ for(let i=0;i<12;i++){
    if((await texts(a)).includes('real send path regression')){received=true;break;}
    await new Promise(r=>setTimeout(r,500));
  }
  assert.equal(received,true,'actual user send must reach other device');
  assert.equal((await texts(a)).filter(t=>t==='real send path regression').length,1);
+ await a.evaluate(async s=>{
+   if(s==='acheron'){settings.replyEnabled=false;sendMessage('automatic return trip');}
+   else {
+     const {db,api}=window.__eunoia,id=window.AmoretTextSyncAuto.configuration().contactId;
+     db.prepare('UPDATE contact_settings SET blocked=1 WHERE contact_id=?').run(id);
+     await api.sendMessage(id,'automatic return trip');
+   }
+ },site);
+ await b.waitForFunction(s=>s==='acheron'?messages.some(m=>m.text==='automatic return trip'):!!window.__eunoia.db.prepare("SELECT id FROM chat_messages WHERE text='automatic return trip'").get(),site,{timeout:6000});
+ await a.evaluate(()=>window.AmoretTextSyncAuto.pause());
  // Verify a real ordinary local send is read AND answered even if
  // the cloud is unavailable, while sync stays enabled.
  await b.waitForFunction(()=>!window.AmoretTextSyncAuto.status().busy,{},{timeout:30000});

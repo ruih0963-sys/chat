@@ -52,3 +52,14 @@ export function matchAcheronLegacy({payload,plan,localId,localMessages,localSett
  }
  return {conversation,localSessionId:localId};
 }
+
+
+// Count only exact, unchanged plain-text identities. The caller verifies the
+// encrypted event and counts distinct source IDs within a single peer scope.
+export function peerAnchors(index,event){
+ const m=index.get(event.sourceId);
+ return !!m&&!event.extra&&!event.quote&&!m.replyTo&&!m.image&&!m.voice&&
+   (m.type||'normal')==='normal'&&event.text.trim().length>0&&
+   m.sender===event.sender&&m.text===event.text&&new Date(m.timestamp).getTime()===event.time&&
+   (!m._amoretSyncOrigin||m._amoretSyncOrigin===event.messageId);
+}
