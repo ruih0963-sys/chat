@@ -16,3 +16,24 @@ export function ashveilBaseline(m){
  if(!m||!Number.isSafeInteger(m.id)||!Number.isSafeInteger(m.created_at))throw Error('Invalid baseline message');
  return [m.id,m.created_at,m.sender,m.content_type,m.text??null,m.asset_path??null,m.duration??null,m.quote_id??null,m.quote_text||'',m.quote_image||'',Number(m.recalled||0)];
 }
+
+const validSid=s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(s);
+// Metadata only; no re-keying, deleting or copying an existing local session.
+export function acheronCanonicalScope(payload){
+ const sid=payload.sessionId,m=payload.amoretSyncScope;
+ if(!validSid(sid))return null;
+ if(m===undefined)return sid;
+ return m?.version===1&&m.localSessionId===sid&&validSid(m.conversation)?m.conversation:null;
+}
+export function matchAcheronLegacy({payload,plan,localId,localMessages,localSettings,localSessions,remoteSettings}){
+ const conversation=acheronCanonicalScope(payload);
+ if(!conversation||!validSid(localId)||!sameMessageBaseline(localMessages,plan.entries.find(([k])=>k===payload.appPrefix+plan.sid+'_chatMessages')?.[1],acheronBaseline))return null;
+ if(localId!==plan.sid){
+   // Only a unique established conversation with identical nonempty history,
+   // identical role names, and intact original message IDs may be aliased.
+   if(!localMessages.length||localSessions.length!==1||localSessions[0]?.id!==localId||
+      !remoteSettings||typeof remoteSettings.partnerName!=='string'||!remoteSettings.partnerName||
+      localSettings.partnerName!==remoteSettings.partnerName||localSettings.myName!==remoteSettings.myName)return null;
+ }
+ return {conversation,localSessionId:localId};
+}
