@@ -207,7 +207,7 @@
       c=await refresh(c);
       c={...c,lastAttempt:Date.now()};await persist(c);
       notice('正在读取本地备份，请勿关闭页面');
-      const blob=await adapter();
+      const blob=await adapter(c.session.user.id);
       if(!(blob instanceof Blob)||blob.size<20) throw new Error('本地备份未准备好');
       // The key was checked at login. Check again before upload to prevent mixed passphrases.
       await verifyKey(c);
@@ -396,7 +396,7 @@
  function init(){
    mount();
    const observer=new MutationObserver(mount);observer.observe(document.body,{childList:true,subtree:true});
-   window.AmoretBackup.start(async()=>{
+   window.AmoretBackup.start(async(userId)=>{
      if(typeof SESSION_ID==='undefined'||!SESSION_ID||!window.ChatBackup||!window.localforage)throw new Error('聊天数据尚未准备好');
      const welcome=document.getElementById('welcome-animation');
      if(welcome&&!welcome.classList.contains('hidden')&&welcome.style.display!=='none')throw new Error('聊天数据仍在加载');
@@ -405,6 +405,10 @@
      if(typeof messages!=='undefined'&&typeof getStorageKey==='function'){
        const saved=payload.localforage[getStorageKey('chatMessages')];
        if(Array.isArray(messages)&&messages.length&&(!Array.isArray(saved)||saved.length!==messages.length))throw new Error('最新消息尚未保存到本地，请稍后重试');
+     }
+     const scope=window.AmoretTextSyncAuto?.configuration();
+     if(scope&&scope.userId===userId&&(scope.localSessionId||scope.conversation)===payload.sessionId){
+       payload.amoretSyncScope={version:1,localSessionId:payload.sessionId,conversation:scope.conversation};
      }
      return new Blob([window.ChatBackup.serializeBackupV4(payload)],{type:'application/json'});
    });
