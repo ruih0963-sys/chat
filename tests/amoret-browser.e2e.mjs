@@ -229,6 +229,11 @@ try{
  assert.equal(cp.conversation,legacyConfig.conversation);
  assert.ok(cp.journal.cursor>0);assert.equal(cp.journal.outbox.length,1);
  assert.equal(await legacy.evaluate(p=>window.AmoretFreshRestore.matchScope(p),decoded),null);
+ // Existing phone may use a checkpoint as identity evidence, not as a cursor.
+ const match=await legacy.evaluate(({p,uid})=>window.AmoretFreshRestore.matchScope(p,{userId:uid,restoredHere:false}),{p:decoded,uid});
+ assert.equal(match.conversation,legacyConfig.conversation);
+ assert.equal(match.localSessionId,localId);
+ assert.equal(!!match.checkpointRestore,false);
  const checkpointName=Date.now()+'-'+'4'.repeat(32)+'-'+'b'.repeat(32)+'.amr';
  const checkpointIV=randomBytes(12),checkpointCipher=createCipheriv('aes-256-gcm',Buffer.alloc(32,17),checkpointIV);
  checkpointCipher.setAAD(Buffer.from(uid+'/'+site+'/'+checkpointName+'|0'));
