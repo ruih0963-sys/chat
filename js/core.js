@@ -3545,7 +3545,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // same conversation and explicitly enroll before testing with new text.
 window.AmoretTextSyncPilot = Object.freeze({
     async run(action,expected=null,mutation=null) {
-        if (!['enroll','ensureEnrollment','syncOnce','mutate'].includes(action)) throw Error('Invalid pilot action');
+        if (!['enroll','ensureEnrollment','syncOnce','mutate','mutateCard'].includes(action)) throw Error('Invalid pilot action');
         if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
             throw Error('Conversation is not ready');
         const sid = String(SESSION_ID);
@@ -3565,15 +3565,18 @@ window.AmoretTextSyncPilot = Object.freeze({
                 render:()=>renderMessages(true),
                 getCards:()=>customReplies,
                 persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;},
+                getGroups:()=>window.customReplyGroups||[],
+                persistGroups:async(id,groups)=>{await localforage.setItem(APP_PREFIX+id+'_customReplyGroups',groups);},
                 getProfile:()=>settings,
                 persistProfile:async(id,profile)=>{await localforage.setItem(APP_PREFIX+id+'_chatSettings',profile);if(String(SESSION_ID)===id&&settings===profile){updateUI();manageAutoSendTimer();}}
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
             const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
             if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
+            if(action==='mutateCard')return cycle.mutateCard(mutation.text,mutation.replacement);
             if(action==='ensureEnrollment')return (await journal.read())?{existing:true}:cycle.enroll();
             return action==='enroll'?cycle.enroll():cycle.tick();
-        },{localOnly:action==='mutate'});
+        },{localOnly:action==='mutate'||action==='mutateCard'});
     }
 });
 
@@ -3678,4 +3681,12 @@ window.AmoretFreshRestore.matchScope=async payload=>{
     if(plan.sid!==String(SESSION_ID))return null;
     const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
     return sameMessageBaseline(messages,remote,acheronBaseline)?{conversation:plan.sid}:null;
+};
+
+window.AmoretSyncCardChange=async(text,replacement=null)=>{
+ const c=window.AmoretTextSyncAuto?.configuration();
+ if(!c||String(SESSION_ID)!==c.conversation)return false;
+ const result=await window.AmoretTextSyncPilot.run('mutateCard',c,{text,replacement});
+ if(result.queued)window.AmoretTextSyncAuto.syncNow();
+ return !!result.queued;
 };
