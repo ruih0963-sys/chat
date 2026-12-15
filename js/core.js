@@ -3512,9 +3512,10 @@ function showModal(modalElement, focusElement = null) {
 window.initializeSession = async function() {
     await migrateData();
 
-    const initialKeys=await localforage.keys();
-    amoretFreshFirstRun=initialKeys.every(k=>k===APP_PREFIX+'MIGRATION_V2_DONE');
     const sessionsData = await localforage.getItem(`${APP_PREFIX}sessionList`);
+    // Startup modules may already have initialized non-chat keys. A verified
+    // empty session list is the relevant criterion for an append-only restore.
+    amoretFreshFirstRun=sessionsData===null||(Array.isArray(sessionsData)&&sessionsData.length===0);
     sessionList = sessionsData || [];
 
     const hash = window.location.hash.substring(1);
@@ -3650,16 +3651,21 @@ window.AmoretSyncMutate=async(id,op,value)=>{
 
 async function amoretPristineFingerprint(){
     if(!amoretFreshFirstRun||amoretLoadedSession!==SESSION_ID||messages.length||sessionList.length!==1)return null;
-    const keys=(await localforage.keys()).filter(k=>k.startsWith(APP_PREFIX)).sort();
-    if(keys.length>150)return null;
-    const values=[];
-    for(const key of keys)values.push([key,await localforage.getItem(key)]);
-    const localKeys=Object.keys(localStorage).filter(k=>k.startsWith(APP_PREFIX)).sort();
-    return JSON.stringify([SESSION_ID,sessionList,settings,customReplies,values,localKeys.map(k=>[k,localStorage.getItem(k)])]);
+    // No existing setting or chat key is ever overwritten by this restore.
+    // A new session is appended. Ensure the original blank session still exists
+    // and has not accumulated messages, regardless of routine UI cache writes.
+    const id=SESSION_ID;
+    const storedList=await localforage.getItem(APP_PREFIX+'sessionList');
+    const storedMessages=await localforage.getItem(APP_PREFIX+id+'_chatMessages');
+    if(!Array.isArray(storedList)||storedList.length!==1||storedList[0]?.id!==id||
+       (storedMessages!==null&&(!Array.isArray(storedMessages)||storedMessages.length))||
+       SESSION_ID!==id||messages.length)return null;
+    return JSON.stringify([id,storedList.map(x=>x.id)]);
 }
 let amoretRestoredSid=null;
 window.AmoretFreshRestore={
     async eligible(){
+        if(!amoretFreshFingerprint&&amoretFreshFirstRun)amoretFreshFingerprint=await amoretPristineFingerprint();
         if(!amoretFreshFingerprint)return null;
         return await amoretPristineFingerprint()===amoretFreshFingerprint?'confirmed-pristine-v1':null;
     },
