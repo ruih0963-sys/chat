@@ -428,6 +428,7 @@ autoSendInterval: 5,
 
 
 let amoretLoadedSession = null;
+let amoretFreshFirstRun=false,amoretFreshFingerprint=null;
 const loadData = async () => {
     amoretLoadedSession = null;
     const amoretLoadingSession = SESSION_ID;
@@ -695,6 +696,7 @@ const loadData = async () => {
         newMsgCountWhileBrowsing = 0;
         if (typeof window._updateBackToLatestBtn === 'function') window._updateBackToLatestBtn();
         if (SESSION_ID === amoretLoadingSession) amoretLoadedSession = SESSION_ID;
+        if(amoretFreshFirstRun&&!amoretFreshFingerprint&&!messages.length)amoretFreshFingerprint=await amoretPristineFingerprint();
         
         setTimeout(() => {
             applyAllAvatarFrames();
@@ -3510,6 +3512,8 @@ function showModal(modalElement, focusElement = null) {
 window.initializeSession = async function() {
     await migrateData();
 
+    const initialKeys=await localforage.keys();
+    amoretFreshFirstRun=initialKeys.every(k=>k===APP_PREFIX+'MIGRATION_V2_DONE');
     const sessionsData = await localforage.getItem(`${APP_PREFIX}sessionList`);
     sessionList = sessionsData || [];
 
@@ -3631,4 +3635,34 @@ window.AmoretSyncMutate=async(id,op,value)=>{
  const result=await window.AmoretTextSyncPilot.run('mutate',c,{id,op,value});
  if(result.queued)window.AmoretTextSyncAuto.syncNow();
  return !!result.queued;
+};
+
+async function amoretPristineFingerprint(){
+    if(!amoretFreshFirstRun||amoretLoadedSession!==SESSION_ID||messages.length||sessionList.length!==1)return null;
+    const keys=(await localforage.keys()).filter(k=>k.startsWith(APP_PREFIX)).sort();
+    if(keys.length>150)return null;
+    const values=[];
+    for(const key of keys)values.push([key,await localforage.getItem(key)]);
+    const localKeys=Object.keys(localStorage).filter(k=>k.startsWith(APP_PREFIX)).sort();
+    return JSON.stringify([SESSION_ID,sessionList,settings,customReplies,values,localKeys.map(k=>[k,localStorage.getItem(k)])]);
+}
+let amoretRestoredSid=null;
+window.AmoretFreshRestore={
+    async eligible(){
+        if(!amoretFreshFingerprint)return null;
+        return await amoretPristineFingerprint()===amoretFreshFingerprint?'confirmed-pristine-v1':null;
+    },
+    async validate(payload){
+        const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
+        planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);
+        return true;
+    },
+    async restore(payload,guard){
+        const {planAcheronRestore,restoreNewAcheronSession}=await import('./amoret-first-restore.mjs');
+        const plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);
+        const result=await restoreNewAcheronSession({plan,prefix:APP_PREFIX,storage:localforage,eligible:()=>window.AmoretFreshRestore.eligible(),guard});
+        amoretFreshFirstRun=false;amoretRestoredSid=result.sid;
+        return result;
+    },
+    afterRestore(){if(amoretRestoredSid){location.replace(location.pathname+location.search+'#'+encodeURIComponent(amoretRestoredSid));location.reload();}}
 };
