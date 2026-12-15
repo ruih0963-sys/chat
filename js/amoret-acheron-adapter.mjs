@@ -112,7 +112,7 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
   async function snapshotProfile(){active();return pickFields(SITE,getProfile());}
   async function applyProfile(field,value){
     active();if(!validField(SITE,field,value))throw Error('Unsupported profile field');
-    const profile=getProfile();profile[field]=value;await persistProfile(conversation,profile);
+    const profile=getProfile();profile[field]=value;await persistProfile(conversation,profile,field,value);
   }
   return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard,validateCardChange,applyCardChange}:{})});
 }
