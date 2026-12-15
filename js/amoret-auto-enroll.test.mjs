@@ -16,3 +16,19 @@ test('Ashveil baseline rejects a different message id, contact message change or
  assert.equal(sameMessageBaseline([a],[{...a,recalled:1}],ashveilBaseline),false);
  assert.equal(sameMessageBaseline([a],[],ashveilBaseline),false);
 });
+
+import {matchAcheronLegacy,acheronCanonicalScope} from './amoret-auto-enroll.mjs';
+test('legacy remapped session uses original scope only for unique identical nonempty history and role',()=>{
+ const m={id:1,sender:'user',timestamp:1000,text:'same'};
+ const payload={sessionId:'original',appPrefix:'APP_'};
+ const plan={sid:'original',entries:[['APP_original_chatMessages',[m]]]};
+ const localSettings={partnerName:'Role',myName:'Me'};
+ const opts={payload,plan,localId:'remapped',localMessages:[m],localSettings,remoteSettings:{...localSettings},localSessions:[{id:'remapped'}]};
+ assert.deepEqual(matchAcheronLegacy(opts),{conversation:'original',localSessionId:'remapped'});
+ assert.equal(matchAcheronLegacy({...opts,localMessages:[{...m,text:'different'}]}),null);
+ assert.equal(matchAcheronLegacy({...opts,localSessions:[{id:'remapped'},{id:'other'}]}),null);
+ assert.equal(matchAcheronLegacy({...opts,remoteSettings:{...localSettings,partnerName:'Other'}}),null);
+ assert.equal(matchAcheronLegacy({...opts,localMessages:[],plan:{...plan,entries:[['APP_original_chatMessages',[]]]}}),null);
+ assert.equal(acheronCanonicalScope({...payload,amoretSyncScope:{version:1,localSessionId:'original',conversation:'canonical'}}),'canonical');
+ assert.equal(acheronCanonicalScope({...payload,amoretSyncScope:{version:1,localSessionId:'other',conversation:'canonical'}}),null);
+});
