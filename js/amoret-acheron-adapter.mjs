@@ -1,3 +1,4 @@
+import {pickFields,validField} from './amoret-sync-profile.mjs';
 import {makeTextEvent,verifyTextEvent,safeImage} from './amoret-text-sync.mjs';
 import {verifyMutation} from './amoret-sync-mutations.mjs';
 const SITE='acheron';
@@ -16,7 +17,7 @@ function same(m,p) {
     new Date(m.timestamp).getTime()===p.time && m.sender===p.sender && m.text===p.text && JSON.stringify(extraOf(m)??null)===JSON.stringify(p.extra??null) && JSON.stringify(quoteOf(m)??null)===JSON.stringify(p.quote??null);
 }
 // Pilot is explicitly bound to one already-restored conversation. A switch is a hard stop.
-export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=>{},getCards,persistCards}) {
+export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=>{},getCards,persistCards,getProfile,persistProfile}) {
   const conversation=String(sessionId);
   if(!conversation || conversation.length>300)throw Error('Invalid session');
   function active() {
@@ -91,5 +92,10 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
     if(!cards.includes(text))cards.push(text);
     await persistCards(conversation,cards);
   }
-  return Object.freeze({snapshot,apply,applyMutation,...(getCards&&persistCards?{snapshotCards,applyCard}:{})});
+  async function snapshotProfile(){active();return pickFields(SITE,getProfile());}
+  async function applyProfile(field,value){
+    active();if(!validField(SITE,field,value))throw Error('Unsupported profile field');
+    const profile=getProfile();profile[field]=value;await persistProfile(conversation,profile);
+  }
+  return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard}:{})});
 }
