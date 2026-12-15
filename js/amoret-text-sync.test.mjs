@@ -63,12 +63,12 @@ import {createAcheronTextAdapter} from './amoret-acheron-adapter.mjs';
 const site='acheron',conversation='restored-session';
 const makeDevice=()=>{
  let fail=false;
- const cards=['原有字卡'];
+ const cards=['原有字卡'];const profile={partnerName:'原名',replyDelayMin:3000};
  const messages=[{id:100,sender:'user',type:'normal',text:'旧消息',timestamp:new Date(1000)}];
  const adapter=createAcheronTextAdapter({sessionId:conversation,getActive:()=>({sessionId:conversation,messages,ready:true}),
-   persist:async()=>{if(fail){fail=false;throw Error('flush failed');}},getCards:()=>cards,persistCards:async()=>{}});
+   persist:async()=>{if(fail){fail=false;throw Error('flush failed');}},getCards:()=>cards,persistCards:async()=>{},getProfile:()=>profile,persistProfile:async()=>{}});
  let id=200;
- return {adapter,messages,cards,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
+ return {adapter,messages,cards,profile,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
    texts:()=>messages.map(x=>x.text),failNextSave:()=>{fail=true;}};
 };
 test('Acheron: two restored devices, simultaneous IDs, offline retry and durable cursor',()=>runTest(site,conversation,makeDevice));
@@ -115,4 +115,17 @@ test('Quote previews and additive library cards are transferred without duplicat
  await ac.tick();await bc.tick();await bc.tick();
  assert.equal(b.messages.find(m=>m.text==='引用回复').replyTo.text,'旧消息');assert.equal(b.cards.filter(x=>x==='新增字卡').length,1);
  assert.equal(net.rows.length,2);
+});
+
+import {makeProfileEvent} from './amoret-sync-profile.mjs';
+test('Independent contact settings converge without overwriting unchanged fields or echoing',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice();
+ const cycle=d=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:journal()});
+ const ac=cycle(a),bc=cycle(b);await ac.enroll();await bc.enroll();
+ a.profile.partnerName='新名字';b.profile.replyDelayMin=5000;
+ await ac.tick();await bc.tick();await ac.tick();await bc.tick();
+ assert.deepEqual(await a.adapter.snapshotProfile(),await b.adapter.snapshotProfile());
+ assert.equal(b.profile.partnerName,'新名字');assert.equal(a.profile.replyDelayMin,5000);
+ assert.equal(net.rows.length,2);
+ await assert.rejects(makeProfileEvent({site,conversation,field:'apiKey',value:'secret'}),/Invalid/);
 });
