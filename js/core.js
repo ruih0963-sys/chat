@@ -3581,7 +3581,19 @@ window.AmoretTextSyncPilot = Object.freeze({
             const cycle=createTextSyncCycle({site,conversation,transport,adapter,journal});
             if(action==='mutate')return cycle.mutate(mutation.id,mutation.op,mutation.value);
             if(action==='mutateCard')return cycle.mutateCard(mutation.text,mutation.replacement);
-            if(action==='ensureEnrollment')return (await journal.read())?{existing:true}:cycle.enroll();
+            if(action==='ensureEnrollment'){
+                if(await journal.read())return {existing:true};
+                if(expected?.checkpointRestore){
+                    const v=amoretVerifiedCheckpoint;
+                    if(!v||v.cp.userId!==userId||v.cp.localSessionId!==sid||v.cp.conversation!==conversation)throw Error('Checkpoint not verified');
+                    const {checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
+                    if(String(SESSION_ID)!==sid||!checkpointBaseline(messages,v.remote,v.cp))throw Error('History changed during checkpoint recovery');
+                    await journal.write(v.cp.journal);
+                    amoretVerifiedCheckpoint=null;
+                    return {restored:true,cursor:v.cp.journal.cursor};
+                }
+                return cycle.enroll();
+            }
             return action==='enroll'?cycle.enroll():cycle.tick();
         },{localOnly:action==='mutate'||action==='mutateCard'});
     }
@@ -3619,7 +3631,7 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
         ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
         .catch(amoretGuardError);
 }
-let amoretVerifiedLegacy=null;
+let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
 import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',
@@ -3632,6 +3644,11 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
                 if(!selection&&old&&old.userId===userId&&(old.localSessionId||old.conversation)===localSessionId)return {userId,conversation:old.conversation,localSessionId};
                 if(selection){
                     if(selection.userId!==userId||selection.localSessionId!==localSessionId)throw Error('自动同步会话发生变化');
+                    if(selection.checkpointRestore){
+                        const v=amoretVerifiedCheckpoint;
+                        if(!v||v.cp.userId!==userId||v.cp.localSessionId!==localSessionId||v.cp.conversation!==selection.conversation)throw Error('Checkpoint identity not verified');
+                        return {userId,conversation:v.cp.conversation,localSessionId,checkpointRestore:true};
+                    }
                     const v=amoretVerifiedLegacy;
                     const {sameMessageBaseline,acheronBaseline}=await import('./amoret-auto-enroll.mjs');
                     if(!v||v.conversation!==selection.conversation||v.localSessionId!==localSessionId||
@@ -3699,13 +3716,22 @@ window.AmoretFreshRestore={
     afterRestore(){if(amoretRestoredSid){location.replace(location.pathname+location.search+'#'+encodeURIComponent(amoretRestoredSid));location.reload();}}
 };
 
-window.AmoretFreshRestore.matchScope=async payload=>{
+window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
     if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)return null;
     const {planAcheronRestore}=await import('./amoret-first-restore.mjs');
     const {matchAcheronLegacy}=await import('./amoret-auto-enroll.mjs');
-    amoretVerifiedLegacy=null;
+    amoretVerifiedLegacy=null;amoretVerifiedCheckpoint=null;
     let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
     const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
+    if(payload.amoretCheckpoint!==undefined){
+        if(!provenance?.restoredHere||!provenance.userId||plan.sid!==String(SESSION_ID))return null;
+        const {validateCheckpoint,checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
+        const {acheronCanonicalScope}=await import('./amoret-auto-enroll.mjs');
+        const cp=validateCheckpoint(payload.amoretCheckpoint,{site:'acheron',userId:provenance.userId,localSessionId:plan.sid,conversation:acheronCanonicalScope(payload)});
+        if(!checkpointBaseline(messages,remote,cp))return null;
+        amoretVerifiedCheckpoint={cp,remote};
+        return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+    }
     const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
     const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});
     if(match)amoretVerifiedLegacy={...match,remote};
