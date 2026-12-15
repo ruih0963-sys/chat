@@ -3560,7 +3560,9 @@ window.AmoretTextSyncPilot = Object.freeze({
                 },
                 render:()=>renderMessages(true),
                 getCards:()=>customReplies,
-                persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;}
+                persistCards:async(id,cards)=>{await localforage.setItem(APP_PREFIX+id+'_customReplies',cards);if(String(SESSION_ID)===id)window._customReplies=cards;},
+                getProfile:()=>settings,
+                persistProfile:async(id,profile)=>{await localforage.setItem(APP_PREFIX+id+'_chatSettings',profile);if(String(SESSION_ID)===id&&settings===profile){updateUI();manageAutoSendTimer();}}
             });
             const journal=createSyncJournal({userId,site,conversation:sid});
             const cycle=createTextSyncCycle({site,conversation:sid,transport,adapter,journal});
