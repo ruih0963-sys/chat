@@ -3638,7 +3638,7 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
 let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
 import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
     const controller=createPilotController({
-        site:'acheron',
+        site:'acheron',localReplies:true,
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
         prepare:async(selection)=>{
             if(!SESSION_ID||amoretLoadedSession!==SESSION_ID)throw Error('Conversation not ready');
