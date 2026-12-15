@@ -17,5 +17,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test js/amoret-sync-transport.test.mjs js/amoret-text-sync.test.mjs js/amoret-sync-scheduler.test.mjs js/amoret-reply-recovery.test.mjs
-      - run: node --check js/core.js && node --check js/amoret-backup.js
+      - run: node --test js/amoret-sync-transport.test.mjs js/amoret-text-sync.test.mjs js/amoret-sync-scheduler.test.mjs js/amoret-reply-recovery.test.mjs js/amoret-first-restore.test.mjs
+      - run: node --check js/core.js && node --check js/amoret-backup.js && node --check js/listeners.js
