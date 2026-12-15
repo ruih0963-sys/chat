@@ -200,6 +200,33 @@ try{
  assert.deepEqual((await texts(b)).sort(),['fixture history','desktop message'].sort());
  await sync(b);
  assert.deepEqual((await texts(b)).sort(),['fixture history','desktop message'].sort());
+ // Checkpoint from the legacy installation includes the original canonical
+ // stream and a still-pending mutation. Recover it in a fresh device.
+ await legacy.evaluate(cfg=>window.AmoretTextSyncPilot.run('mutate',cfg,{id:100,op:'edit',value:'queued checkpoint edit'}),legacyConfig);
+ const queuedPayload=await legacy.evaluate(async uid=>(await window.__amoretBuildBackupBlob(uid)).text(),uid);
+ const decoded=JSON.parse(queuedPayload.replace(/^\uFEFF/,''));
+ const cp=decoded.amoretCheckpoint;
+ assert.equal(cp.conversation,legacyConfig.conversation);
+ assert.ok(cp.journal.cursor>0);assert.equal(cp.journal.outbox.length,1);
+ assert.equal(await legacy.evaluate(p=>window.AmoretFreshRestore.matchScope(p),decoded),null);
+ const checkpointName=Date.now()+'-'+'4'.repeat(32)+'-'+'b'.repeat(32)+'.amr';
+ const checkpointIV=randomBytes(12),checkpointCipher=createCipheriv('aes-256-gcm',Buffer.alloc(32,17),checkpointIV);
+ checkpointCipher.setAAD(Buffer.from(uid+'/'+site+'/'+checkpointName+'|0'));
+ snapshot={name:checkpointName,data:Buffer.concat([Buffer.from([65,77,82,49,0]),checkpointIV,checkpointCipher.update(queuedPayload,'utf8'),checkpointCipher.final(),checkpointCipher.getAuthTag()])};
+ const restoredLegacy=await openDevice('6'.repeat(32),false);
+ assert.equal((await restoredLegacy.evaluate(()=>window.AmoretBackup.firstRestore())).state,'restored');
+ await Promise.all([restoredLegacy.waitForEvent('load',{timeout:90000}),restoredLegacy.evaluate(()=>window.AmoretFreshRestore.afterRestore()).catch(e=>{if(!/context was destroyed|navigation/i.test(String(e)))throw e;})]);
+ await restoredLegacy.waitForFunction(id=>!!window.AmoretTextSyncAuto&&amoretLoadedSession===id,localId,{timeout:90000});
+ await restoredLegacy.evaluate(()=>window.AmoretBackup.maybeAutoSync());
+ await restoredLegacy.waitForFunction(()=>window.AmoretTextSyncAuto.configuration()?.checkpointRestore,{},{timeout:30000});
+ const restoredCfg=await restoredLegacy.evaluate(()=>{window.AmoretTextSyncAuto.pause();return window.AmoretTextSyncAuto.configuration();});
+ assert.equal(restoredCfg.conversation,legacyConfig.conversation);
+ await restoredLegacy.evaluate(cfg=>window.AmoretTextSyncPilot.run('syncOnce',cfg),restoredCfg);
+ await sync(a);
+ assert.ok((await texts(a)).includes('queued checkpoint edit'));
+ assert.deepEqual((await texts(restoredLegacy)).sort(),['queued checkpoint edit','desktop message'].sort());
+ assert.equal(rows.filter(r=>r.event_id===cp.journal.outbox[0].event_id).length,1);
+ snapshot=null;
  const first=await a.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));
  const second=await b.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));
  assert.equal(first,true);assert.equal(second,false);
