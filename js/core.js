@@ -427,7 +427,10 @@ autoSendInterval: 5,
         };
 
 
+let amoretLoadedSession = null;
 const loadData = async () => {
+    amoretLoadedSession = null;
+    const amoretLoadingSession = SESSION_ID;
     try {
         settings = getDefaultSettings();
 
@@ -691,6 +694,7 @@ const loadData = async () => {
         msgViewMode = 'latest'; // 切换/加载会话时，重置掉"历史浏览模式"，避免带着上一个会话的浏览状态串过来
         newMsgCountWhileBrowsing = 0;
         if (typeof window._updateBackToLatestBtn === 'function') window._updateBackToLatestBtn();
+        if (SESSION_ID === amoretLoadingSession) amoretLoadedSession = SESSION_ID;
         
         setTimeout(() => {
             applyAllAvatarFrames();
@@ -3524,3 +3528,33 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // 上的 scroll 事件监听（检查 scrollTop 实际位置）。这里原本还有一套用 IntersectionObserver 做的重复监听，
 // 但它绑定的参照容器（.main-chat-area）本身并不会滚动，导致这套监听只要"加载提示条一显示出来"就会误触发，
 // 跟用户有没有真的滑动到顶部/底部没有关系，会引发连环自动加载、把用户拽到意料之外的位置。已确认删除，不会影响功能。
+
+// Amoret text sync pilot, only on the isolated development branch.
+// No timers, UI activation or automatic writes. Both devices must restore the
+// same conversation and explicitly enroll before testing with new text.
+window.AmoretTextSyncPilot = Object.freeze({
+    async run(action) {
+        if (!['enroll','syncOnce'].includes(action)) throw Error('Invalid pilot action');
+        if (!SESSION_ID || amoretLoadedSession !== SESSION_ID || !Array.isArray(messages))
+            throw Error('Conversation is not ready');
+        const sid = String(SESSION_ID);
+        const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
+            import('./amoret-acheron-adapter.mjs'), import('./amoret-text-sync.mjs'), import('./amoret-sync-journal.mjs')
+        ]);
+        return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
+            if (site !== 'acheron') throw Error('Wrong site');
+            const adapter=createAcheronTextAdapter({
+                sessionId:sid,
+                getActive:()=>({sessionId:SESSION_ID,messages,ready:amoretLoadedSession===SESSION_ID && !!SESSION_ID}),
+                persist:async (id,list)=>{
+                    await localforage.setItem(APP_PREFIX+id+'_chatMessages',list);
+                    if(String(SESSION_ID)===id && messages===list) _backupCriticalData();
+                },
+                render:()=>renderMessages(true)
+            });
+            const journal=createSyncJournal({userId,site,conversation:sid});
+            const cycle=createTextSyncCycle({site,transport,adapter,journal});
+            return action==='enroll'?cycle.enroll():cycle.tick();
+        });
+    }
+});
