@@ -170,9 +170,10 @@
   // Default activation is safe only for a conversation whose identity and
   // baseline match an authenticated backup. Never auto-enroll an unrelated
   // local conversation or silently override an explicit pause/disable.
-  async function maybeAutoSync(){
+  async function enrollFromBackup(manual=false){
     const ctl=window.AmoretTextSyncAuto, siteAdapter=window.AmoretFreshRestore;
-    if(autoEnrolling||!ctl?.autoEligible()||!siteAdapter?.matchScope)return {state:'not-eligible'};
+    if(autoEnrolling)return {state:'checking'};
+    if(!ctl||!siteAdapter?.matchScope||ctl.configuration()||(!manual&&!ctl.autoEligible()))return {state:'not-eligible'};
     autoEnrolling=true;
     try{
       const snapshot=await lock(async()=>{
@@ -189,14 +190,17 @@
       if(!snapshot)return {state:'no-backup'};
       const selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
       if(!selection)return {state:'baseline-not-matched'};
-      if(!ctl.autoEligible())return {state:'not-eligible'};
+      if(ctl.configuration()||(!manual&&!ctl.autoEligible()))return {state:'not-eligible'};
       const current=await config();
       if(current?.session.user.id!==snapshot.userId)return {state:'account-changed'};
-      const ok=await ctl.autoStart({...selection,userId:snapshot.userId});
+      const verified={...selection,userId:snapshot.userId};
+      if(manual){await ctl.start(verified);return {state:'started'};}
+      const ok=await ctl.autoStart(verified);
       if(ok)notice('已自动开启双设备同步');
       return {state:ok?'started':'not-eligible'};
     }finally{autoEnrolling=false;}
   }
+  function maybeAutoSync(){return enrollFromBackup();}
   async function runBackup(manual=false) {
     if(busy || !adapter) return;
     busy=true;
@@ -323,7 +327,14 @@
     const enableBtn=button('开启自动同步',()=>syncAction(async x=>{
       if(!selectedReady&&!x.configuration())throw Error('请选择联系人');
       const previous=x.configuration();
-      if(!previous&&!confirm('确认手机和电脑已从同一份备份恢复？此试验版不会自动合并旧记录。'))return;
+      if(!previous){
+        if(!confirm('开启后将同步当前会话，包括两端支持的历史消息。确认继续？'))return;
+        const result=await enrollFromBackup(true);
+        if(result.state==='started')return;
+        if(result.state==='checking')throw Error('正在验证云端会话，请稍后重试');
+        if(result.state!=='no-backup')throw Error('无法确认两端是同一会话，已保留本机记录。请检查账号和当前会话。');
+        if(!confirm('未找到备份。仅当两端会话 ID 相同时才可直接同步，确认继续？'))return;
+      }
       await x.start(SITE==='ashveil'?Number(previous?.contactId||selection.value):undefined);
     }));
     const pauseBtn=button('暂停同步',()=>syncAction(x=>x.pause()));
@@ -337,7 +348,8 @@
         const x=ctl();if(!x){syncStatus.textContent='同步模块正在加载';enableBtn.disabled=true;return;}
         const st=x.status(),cfg=x.configuration();
         const names={off:'未运行',ready:'已启用',syncing:'正在同步',offline:'离线，等待联网',retry:'暂时失败，自动重试'};
-        syncStatus.textContent=(cfg?.paused?'已暂停':names[st.state]||st.state)+(st.lastSuccess?' · 上次成功 '+new Date(st.lastSuccess).toLocaleTimeString():'')+
+        const pending=autoEnrolling?'正在核对备份':localStorage.getItem('amoret-text-sync-auto-v1:'+SITE+':disabled')?'本机已关闭同步，点击下方按钮重新开启':autoDiagnostic==='baseline-not-matched'?'备份与当前会话不匹配':'尚未加入同步';
+        syncStatus.textContent=(!cfg?pending:cfg.paused?'已暂停':names[st.state]||st.state)+(st.lastSuccess?' · 上次成功 '+new Date(st.lastSuccess).toLocaleTimeString():'')+
           ' · 待回复 '+st.replies.pending+' · 待核对 '+st.replies.uncertain+(st.error?' · '+st.error:'');
         enableBtn.textContent=cfg?'恢复自动同步':'开启自动同步';enableBtn.disabled=st.enabled||(!selectedReady&&!cfg);pauseBtn.disabled=!st.enabled;nowBtn.disabled=!st.enabled||st.busy;offBtn.disabled=!cfg;
         if(SITE==='ashveil'){selection.disabled=!!cfg;if(cfg)selection.value=String(cfg.contactId);}
@@ -385,6 +397,7 @@
     adapter=build;if(started)return;started=true;
     // Only opt-in users are scheduled. Never navigate, reload, restore or touch chat state.
     const tryAuto=()=>maybeAutoSync().then(r=>{
+      if(r.state==='checking')return;
       if(['baseline-not-matched','no-backup','not-eligible','restore-in-progress','account-changed'].includes(r?.state))autoDiagnostic=r.state;
       else autoDiagnostic='none';
       void reportSyncHealth();

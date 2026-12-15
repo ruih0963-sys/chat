@@ -246,6 +246,25 @@ try{
  assert.ok((await texts(a)).includes('queued checkpoint edit'));
  assert.deepEqual((await texts(restoredLegacy)).sort(),['queued checkpoint edit','desktop message'].sort());
  assert.equal(rows.filter(r=>r.event_id===cp.journal.outbox[0].event_id).length,1);
+ // An existing installation may already have messages beyond the checkpoint.
+ // Rejoin the canonical stream without adopting the other device's queue.
+ const existingPhone=await openDevice('7'.repeat(32));
+ await existingPhone.evaluate(p=>{
+   window.AmoretTextSyncAuto.disable();
+   messages=window.ChatBackup.inlineMediaTree(p.localforage[APP_PREFIX+p.sessionId+'_chatMessages'],p.mediaStore);
+   messages.push({id:999,sender:'user',text:'phone only',type:'normal',timestamp:new Date(9000)});
+ },decoded);
+ assert.equal((await existingPhone.evaluate(()=>window.AmoretBackup.maybeAutoSync())).state,'not-eligible');
+ assert.equal(await existingPhone.evaluate(()=>window.AmoretTextSyncAuto.configuration()),null);
+ await existingPhone.evaluate(()=>window.AmoretBackup.open());
+ existingPhone.once('dialog',dialog=>dialog.accept());
+ await existingPhone.getByRole('button',{name:'开启自动同步',exact:true}).click();
+ await existingPhone.waitForFunction(()=>window.AmoretTextSyncAuto.status().lastSuccess,null,{timeout:30000});
+ const joined=await existingPhone.evaluate(()=>{window.AmoretTextSyncAuto.pause();return window.AmoretTextSyncAuto.configuration();});
+ assert.equal(joined.conversation,cp.conversation);
+ assert.ok(!joined.checkpointRestore);
+ await sync(a);
+ assert.ok((await texts(a)).includes('phone only'));
  snapshot=null;
  const first=await a.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));
  const second=await b.evaluate(()=>window.AmoretBackup.withSyncTransport(({claims})=>claims.background(['e2e'],60000)));

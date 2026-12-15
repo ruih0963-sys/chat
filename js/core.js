@@ -3561,7 +3561,7 @@ window.AmoretTextSyncPilot = Object.freeze({
         if(expected && (expected.localSessionId||expected.conversation)!==sid)throw Error('Conversation changed');
         const conversation=expected?.conversation||sid;
         const [{createAcheronTextAdapter},{createTextSyncCycle},{createSyncJournal}] = await Promise.all([
-            import('./amoret-acheron-adapter.mjs'), import('./amoret-text-sync.mjs'), import('./amoret-sync-journal.mjs')
+            import('./amoret-acheron-adapter.mjs?v=20261215-sync4'), import('./amoret-text-sync.mjs?v=20261215-sync4'), import('./amoret-sync-journal.mjs')
         ]);
         return window.AmoretBackup.withSyncTransport(async ({transport,userId,site}) => {
             if (site !== 'acheron' || (expected && expected.userId!==userId)) throw Error('Wrong site or account');
@@ -3636,7 +3636,7 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
 }
 
 let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null;
-import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
+import('./amoret-sync-controller.mjs?v=20261215-sync4').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',localReplies:true,
         access:fn=>window.AmoretBackup.withSyncTransport(fn),
@@ -3728,13 +3728,17 @@ window.AmoretFreshRestore.matchScope=async (payload,provenance=null)=>{
     let plan;try{plan=planAcheronRestore(payload,APP_PREFIX,window.ChatBackup.inlineMediaTree);}catch(_){return null;}
     const remote=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatMessages')?.[1];
     if(payload.amoretCheckpoint!==undefined){
-        if(!provenance?.restoredHere||!provenance.userId||plan.sid!==String(SESSION_ID))return null;
+        if(!provenance?.userId)return null;
         const {validateCheckpoint,checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
         const {acheronCanonicalScope}=await import('./amoret-auto-enroll.mjs');
         const cp=validateCheckpoint(payload.amoretCheckpoint,{site:'acheron',userId:provenance.userId,localSessionId:plan.sid,conversation:acheronCanonicalScope(payload)});
-        if(!checkpointBaseline(messages,remote,cp))return null;
-        amoretVerifiedCheckpoint={cp,remote};
-        return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+        if(provenance.restoredHere&&plan.sid===String(SESSION_ID)&&checkpointBaseline(messages,remote,cp)){
+            amoretVerifiedCheckpoint={cp,remote};
+            return {conversation:cp.conversation,localSessionId:plan.sid,checkpointRestore:true};
+        }
+        // Existing installations may share an authenticated conversation, never
+        // another device's cursor or pending writes. Require shared history below.
+        if(!messages.length||!checkpointBaseline(remote,remote,cp))return null;
     }
     const remoteSettings=plan.entries.find(([k])=>k===APP_PREFIX+plan.sid+'_chatSettings')?.[1];
     const match=matchAcheronLegacy({payload,plan,localId:String(SESSION_ID),localMessages:messages,localSettings:settings,localSessions:sessionList,remoteSettings});

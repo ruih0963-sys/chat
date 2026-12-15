@@ -1,4 +1,4 @@
-import {createSyncScheduler} from './amoret-sync-scheduler.mjs';
+import {createSyncScheduler} from './amoret-sync-scheduler.mjs?v=20261215-sync4';
 import {claimKey} from './amoret-reply-claims.mjs';
 import {createReplyRecovery} from './amoret-reply-recovery.mjs';
 // Pilot controls are deliberately opt-in. Pausing keeps background suppression

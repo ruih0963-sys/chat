@@ -38,11 +38,12 @@ export function createAcheronTextAdapter({sessionId,canonicalConversation=sessio
     active();
     return result;
   }
-  async function apply(event) {
+  async function validateAppend(event){
     await verifyTextEvent(SITE,event);
     if(event.conversation!==conversation || /[<>]/.test(event.text) ||
        (event.extra&&!['image','sticker'].includes(event.extra.type)) || !Number.isFinite(Number(event.sourceId)))throw Error('Unsupported or different conversation');
-    const list=active();
+  }
+  function append(list,event){
     let m=list.find(x=>x._amoretSyncOrigin===event.messageId);
     if(!m)m=list.find(x=>same(x,event));
     let inserted=false;
@@ -55,14 +56,21 @@ export function createAcheronTextAdapter({sessionId,canonicalConversation=sessio
       if(event.extra){m.image=event.extra.asset;m.isSticker=event.extra.type==='sticker';}
       if(event.quote)m.replyTo={id:null,text:event.quote.text,sender:event.quote.sender};
       list.push(m);
-      list.sort((a,b)=>new Date(a.timestamp)-new Date(b.timestamp));
       inserted=true;
     } else if(m._amoretSyncOrigin && m._amoretSyncOrigin!==event.messageId) {
       throw Error('Local message identity conflict');
     } else m._amoretSyncOrigin=event.messageId;
-    await persist(localSession,list); // not the send/reply path
-    try{if(active()===list)render();}catch(e){console.warn('[amoret sync render]',e);}
     return {localKey:localKey(conversation,m),inserted};
+  }
+  async function apply(event){return (await applyBatch([event]))[0];}
+  async function applyBatch(events){
+    await Promise.all(events.map(validateAppend));
+    const list=active();
+    const results=events.map(event=>append(list,event));
+    if(results.some(r=>r.inserted))list.sort((a,b)=>new Date(a.timestamp)-new Date(b.timestamp));
+    await persist(localSession,list);
+    try{if(active()===list)render();}catch(e){console.warn('[amoret sync render]',e);}
+    return results;
   }
   async function applyMutation(event){
     await verifyMutation(SITE,event);
@@ -115,5 +123,5 @@ export function createAcheronTextAdapter({sessionId,canonicalConversation=sessio
     active();if(!validField(SITE,field,value))throw Error('Unsupported profile field');
     const profile=getProfile();profile[field]=value;await persistProfile(localSession,profile,field,value);
   }
-  return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard,validateCardChange,applyCardChange}:{})});
+  return Object.freeze({snapshot,apply,applyBatch,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard,validateCardChange,applyCardChange}:{})});
 }
