@@ -184,10 +184,10 @@
         const path=c.session.user.id+'/'+SITE+'/'+row.name;
         const blob=await unseal(await download(c,path),c.key,path);
         if(blob.size>100*1024*1024)throw Error('备份过大，无法自动验证同步范围');
-        return {userId:c.session.user.id,payload:JSON.parse((await blob.text()).replace(/^\uFEFF/,''))};
+        return {userId:c.session.user.id,restoredHere:c.firstRestore===row.name,payload:JSON.parse((await blob.text()).replace(/^\uFEFF/,''))};
       });
       if(!snapshot)return {state:'no-backup'};
-      const selection=await siteAdapter.matchScope(snapshot.payload);
+      const selection=await siteAdapter.matchScope(snapshot.payload,{userId:snapshot.userId,restoredHere:snapshot.restoredHere});
       if(!selection)return {state:'baseline-not-matched'};
       if(!ctl.autoEligible())return {state:'not-eligible'};
       const current=await config();
@@ -396,7 +396,7 @@
  function init(){
    mount();
    const observer=new MutationObserver(mount);observer.observe(document.body,{childList:true,subtree:true});
-   window.AmoretBackup.start(async(userId)=>{
+   window.__amoretBuildBackupBlob=async(userId=null)=>{
      if(typeof SESSION_ID==='undefined'||!SESSION_ID||!window.ChatBackup||!window.localforage)throw new Error('聊天数据尚未准备好');
      const welcome=document.getElementById('welcome-animation');
      if(welcome&&!welcome.classList.contains('hidden')&&welcome.style.display!=='none')throw new Error('聊天数据仍在加载');
@@ -409,9 +409,19 @@
      const scope=window.AmoretTextSyncAuto?.configuration();
      if(scope&&scope.userId===userId&&(scope.localSessionId||scope.conversation)===payload.sessionId){
        payload.amoretSyncScope={version:1,localSessionId:payload.sessionId,conversation:scope.conversation};
+       const {createSyncJournal}=await import('./amoret-sync-journal.mjs');
+       const {validateCheckpoint,checkpointBaseline}=await import('./amoret-sync-checkpoint.mjs');
+       const identity={site:'acheron',userId,localSessionId:payload.sessionId,conversation:scope.conversation};
+       const journal=await createSyncJournal(identity).read();
+       if(!journal)throw Error('同步进度尚未保存，稍后备份');
+       const checkpoint=validateCheckpoint({version:1,...identity,journal},identity);
+       const saved=window.ChatBackup.inlineMediaTree(payload.localforage[getStorageKey('chatMessages')],payload.mediaStore);
+       if(String(SESSION_ID)!==identity.localSessionId||!checkpointBaseline(messages,saved,checkpoint))throw Error('聊天记录与同步进度尚未一致，稍后重试');
+       payload.amoretCheckpoint=checkpoint;
      }
      return new Blob([window.ChatBackup.serializeBackupV4(payload)],{type:'application/json'});
-   });
+   };
+   window.AmoretBackup.start(userId=>window.__amoretBuildBackupBlob(userId));
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
