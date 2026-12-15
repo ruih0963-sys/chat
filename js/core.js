@@ -3612,10 +3612,7 @@ function amoretScopeFor(sid){
     const c=window.AmoretTextSyncAuto?.configuration();
     return c&&(c.localSessionId||c.conversation)===String(sid)?c.conversation:String(sid);
 }
-function amoretManaged() {
-    try { return !!localStorage.getItem('amoret-text-sync-auto-v1:acheron'); }
-    catch (_) { return true; }
-}
+function amoretManaged() {return false;}
 function amoretGuardError(e) {
     console.warn('[amoret reply guard]',e);
     if(typeof showNotification==='function')showNotification('同步回复协调暂不可用，请检查网络','warning',3500);
@@ -3636,7 +3633,7 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
 }
 
 let amoretVerifiedLegacy=null,amoretVerifiedCheckpoint=null,amoretVerifiedPeer=null;
-import('./amoret-sync-controller.mjs?v=20261215-live5').then(({createPilotController})=>{
+import('./amoret-local-only.mjs?v=20261215-local1').then(({createPilotController})=>{
     const controller=createPilotController({
         site:'acheron',localReplies:true,
         access:fn=>window.AmoretBackup.withSyncTransport(fn),

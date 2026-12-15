@@ -221,7 +221,7 @@
       return {state:ok?'started':'not-eligible'};
     }finally{autoEnrolling=false;}
   }
-  function maybeAutoSync(){return enrollFromBackup();}
+  function maybeAutoSync(){return Promise.resolve({state:'disabled'});}
   async function runBackup(manual=false) {
     if(busy || !adapter) return;
     busy=true;
@@ -299,9 +299,9 @@
     if(!panel)return;
     const c=await config();
     panel.replaceChildren();
-    const h=document.createElement('h3');h.textContent=NAME+' · 备份与同步';h.style.margin='0 0 10px';
+    const h=document.createElement('h3');h.textContent=NAME+' · 备份';h.style.margin='0 0 10px';
     panel.append(h,button('关闭',()=>{if(panel){panel.parentElement.remove();panel=null;statusEl=null;}}),
-      paragraph('云端保存加密备份与明确开启的同步事件。两端使用同一账户、同一加密口令。备份恢复与增量同步相互独立。'));
+      paragraph('云端仅保存独立加密备份；手机聊天记录不会与其他设备同步。'));
     statusEl=paragraph(c?(c.lastError?'上次备份失败：'+c.lastError:c.lastSuccess?'上次成功：'+new Date(c.lastSuccess).toLocaleString():'尚未备份'):'尚未登录');
     statusEl.setAttribute('role','status');panel.append(statusEl);
     if(!c) {
@@ -318,7 +318,6 @@
         const next={session:s,key:await derive(pass.value,s.user.id),device:randomId(),enabled:false,lastSuccess:0,lastAttempt:0,lastError:''};
         await verifyKey(next);await persist(next);pwd.value='';pass.value='';invite.value='';await render();
         try{const r=await firstRestore();if(r.state==='restored'){notice('历史记录已自动恢复');window.AmoretFreshRestore?.afterRestore?.();}else if(r.state==='existing-local-data'||r.state==='local-changed')notice('本机已有数据，已保留原记录，不自动覆盖。');}catch(e){notice('自动恢复未完成：'+readable(e));}
-        try{await maybeAutoSync();}catch(e){notice('自动同步暂未开启：'+readable(e));}
       })));
       return;
     }
@@ -328,65 +327,6 @@
     toggle.onchange=()=>{const want=toggle.checked;if(busy){toggle.checked=!want;notice('备份任务进行中，请稍后修改');return;}
       perform(async()=>{await lock(async()=>{const latest=await config();if(!latest)throw new Error('请重新登录');await persist({...latest,enabled:want});});notice(want?'自动备份已开启':'自动备份已关闭');}).then(()=>{if(want)runBackup();});
     };
-    const syncBox=document.createElement('section');
-    syncBox.style.cssText='border-top:1px solid #d7b0c3;margin-top:12px;padding-top:12px';
-    const syncTitle=document.createElement('h4');syncTitle.textContent='双设备同步（试验版）';syncBox.append(syncTitle);
-    syncBox.append(paragraph('登录后会自动检查同一份备份与会话身份，确认匹配时自动开启；不匹配时保留本地记录。暂停或关闭后不会自动开启。'));
-    const peerCode=paragraph('');syncBox.append(peerCode);
-    let displayedScope=null;
-    const syncStatus=paragraph('读取同步状态…');syncStatus.setAttribute('role','status');syncBox.append(syncStatus);
-    const selection=document.createElement('select');selection.style.cssText='width:100%;padding:8px;margin:6px 0;border:1px solid #d7b0c3;border-radius:8px;background:#fff;color:#352330';
-    let selectedReady=SITE==='acheron';
-    if(SITE==='ashveil'){
-      const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择已恢复的单聊联系人';selection.append(placeholder);syncBox.append(selection);
-      try{
-        const choices=await window.AmoretSyncContacts?.()||[];
-        for(const item of choices){const option=document.createElement('option');option.value=String(item.id);option.textContent=item.name||'联系人 '+item.id;selection.append(option);}
-        selection.onchange=()=>{selectedReady=!!selection.value;updateSync();};
-      }catch(e){syncStatus.textContent=readable(e);}
-    }
-    const ctl=()=>window.AmoretTextSyncAuto;
-    const syncAction=async fn=>{try{if(!ctl())throw Error('同步模块尚未准备好');await fn(ctl());}catch(e){notice(readable(e));}finally{updateSync();}};
-    const enableBtn=button('开启自动同步',()=>syncAction(async x=>{
-      if(!selectedReady&&!x.configuration())throw Error('请选择联系人');
-      const previous=x.configuration();
-      if(!previous){
-        if(!confirm('开启后将同步当前会话，包括两端支持的历史消息。确认继续？'))return;
-        const result=await enrollFromBackup(true);
-        if(result.state==='started')return;
-        if(result.state==='checking')throw Error('正在验证云端会话，请稍后重试');
-        if(result.state!=='no-backup')throw Error('无法确认两端是同一会话，已保留本机记录。请检查账号和当前会话。');
-        if(!confirm('未找到备份。仅当两端会话 ID 相同时才可直接同步，确认继续？'))return;
-      }
-      await x.start(SITE==='ashveil'?Number(previous?.contactId||selection.value):undefined);
-    }));
-    const pauseBtn=button('暂停同步',()=>syncAction(x=>x.pause()));
-    const nowBtn=button('立即同步',()=>syncAction(x=>x.syncNow()));
-    const offBtn=button('关闭同步',()=>syncAction(x=>{
-      if(confirm('关闭后，本机将恢复独立聊天；未同步内容与回复任务不会被删除。确认关闭？'))x.disable();
-    }));
-    syncBox.append(enableBtn,pauseBtn,nowBtn,offBtn,paragraph('支持普通文字、部分字卡、小型内嵌媒体和部分设置。群聊及大文件尚未同步。'));
-    function updateSync(){
-      try{
-        const x=ctl();if(!x){syncStatus.textContent='同步模块正在加载';enableBtn.disabled=true;return;}
-        const st=x.status(),cfg=x.configuration();
-        if(displayedScope!==(cfg?.conversation||null)){
-          displayedScope=cfg?.conversation||null;
-          peerCode.textContent='';
-          if(displayedScope&&cfg.userId===c.session.user.id)scopeHash(cfg.userId,displayedScope).then(hash=>{
-            if(displayedScope===cfg.conversation)peerCode.textContent='会话核对码 '+hash.slice(0,8).toUpperCase();
-          });
-        }
-        const names={off:'未运行',ready:'已启用',syncing:'正在同步',offline:'离线，等待联网',retry:'暂时失败，自动重试'};
-        const pending=autoEnrolling?'正在核对备份':localStorage.getItem('amoret-text-sync-auto-v1:'+SITE+':disabled')?'本机已关闭同步，点击下方按钮重新开启':autoDiagnostic==='baseline-not-matched'?'未匹配到共同记录，请打开另一端同步面板，再点击下方按钮核对会话':'尚未加入同步';
-        syncStatus.textContent=(!cfg?pending:cfg.paused?'已暂停':names[st.state]||st.state)+(st.lastSuccess?' · 上次成功 '+new Date(st.lastSuccess).toLocaleTimeString():'')+
-          ' · 待回复 '+st.replies.pending+' · 待核对 '+st.replies.uncertain+(st.error?' · '+st.error:'');
-        enableBtn.textContent=cfg?'恢复自动同步':'开启自动同步';enableBtn.disabled=st.enabled||(!selectedReady&&!cfg);pauseBtn.disabled=!st.enabled;nowBtn.disabled=!st.enabled||st.busy;offBtn.disabled=!cfg;
-        if(SITE==='ashveil'){selection.disabled=!!cfg;if(cfg)selection.value=String(cfg.contactId);}
-      }catch(e){syncStatus.textContent=readable(e);enableBtn.disabled=true;}
-    }
-    panel.append(syncBox);updateSync();
-    const syncTimer=setInterval(()=>{if(!syncBox.isConnected){clearInterval(syncTimer);return;}updateSync();},1000);
     const target=document.createElement('div');
     panel.append(lab,paragraph('每台设备最多保留5个成功版本、最长30天（至少保留最新一个）。单个压缩加密文件上限45MB。失败不会删除旧版本。'),
       button('立即备份',()=>runBackup(true)),button('查看云端备份',()=>perform(()=>backupList(target))),
@@ -395,7 +335,7 @@
   async function open() {
     if(panel)return;
     const shade=document.createElement('div');shade.style.cssText='position:fixed;inset:0;z-index:2147483646;background:#0006;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box';
-    panel=document.createElement('div');panel.id='amoret-backup-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-label',NAME+' · 备份与同步');panel.setAttribute('aria-modal','true');panel.style.cssText='width:min(460px,100%);max-height:85vh;overflow:auto;background:#fff7fa;color:#352330;border-radius:18px;padding:18px;box-sizing:border-box;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px #0003';
+    panel=document.createElement('div');panel.id='amoret-backup-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-label',NAME+' · 备份');panel.setAttribute('aria-modal','true');panel.style.cssText='width:min(460px,100%);max-height:85vh;overflow:auto;background:#fff7fa;color:#352330;border-radius:18px;padding:18px;box-sizing:border-box;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px #0003';
     shade.append(panel);document.body.append(shade);try{await render();}catch(e){panel.append(paragraph(readable(e)),button('关闭',()=>{shade.remove();panel=null;statusEl=null;}));}
   }
   // Account-only, latest-state diagnostics. No message bodies, names, keys,
@@ -446,42 +386,13 @@
   function start(build) {
     adapter=build;if(started)return;started=true;
     // Only opt-in users are scheduled. Never navigate, reload, restore or touch chat state.
-    const tryAuto=()=>maybeAutoSync().then(r=>{
-      if(r.state==='checking')return;
-      if(['baseline-not-matched','no-backup','not-eligible','restore-in-progress','account-changed'].includes(r?.state))autoDiagnostic=r.state;
-      else autoDiagnostic='none';
-      void reportSyncHealth();
-    }).catch(e=>{autoDiagnostic='other';console.warn('[amoret automatic enrollment]',e);void reportSyncHealth();});
-    setTimeout(tryAuto,5000);
-    // Startup might precede session loading or a network connection.
-    // Retry only when no enrolled/paused/disabled scope exists.
-    setInterval(tryAuto,60000);
-    setTimeout(reportSyncHealth,10000);
-    setInterval(reportSyncHealth,30000);
-    setInterval(checkForMessages,1500);
-    window.addEventListener('online',tryAuto);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)tryAuto();});
     setTimeout(()=>runBackup(),30000);
     setInterval(()=>runBackup(),300000);
     window.addEventListener('online',()=>runBackup());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)runBackup();});
   }
   // Explicit pilot only: reuse the authenticated backup account/key without exporting secrets.
-  async function withSyncTransport(fn,{localOnly=false}={}) {
-    if(typeof fn!=='function')throw Error('Invalid sync callback');
-    if(!navigator.locks || !navigator.locks.request)throw Error('Cross-tab locking is required for sync');
-    return lock(async()=>{
-      const c=localOnly?await config():await refresh(await config());
-      if(!c?.session||!c.key)throw Error('Missing encryption key');
-      const {createSyncTransport}=await import('./amoret-sync-transport.mjs?v=20261215-live5');
-      const transport=createSyncTransport({site:SITE,userId:c.session.user.id,key:c.key,
-        request:(path,options={})=>{if(localOnly)throw Error('Local-only sync operation');return request(path,{...options,token:c.session.access_token,timeout:30000});}});
-      const {createReplyClaims}=await import('./amoret-reply-claims.mjs');
-      const claims=createReplyClaims({site:SITE,device:c.device,
-        request:(path,options={})=>{if(localOnly)throw Error('Local-only sync operation');return request(path,{...options,token:c.session.access_token,timeout:30000});}});
-      return fn({transport,claims,userId:c.session.user.id,site:SITE});
-    });
-  }
+  async function withSyncTransport(){throw Error('Cross-device sync has been removed');}
   window.AmoretBackup={open,start,withSyncTransport,firstRestore,maybeAutoSync};
 })();
 
@@ -490,7 +401,7 @@
    const body=document.querySelector('#data-modal .dm-body');
    if(!body||document.getElementById('amoret-backup-entry'))return;
    const b=document.createElement('button');
-   b.id='amoret-backup-entry';b.type='button';b.textContent='Amoret · 备份与同步';
+   b.id='amoret-backup-entry';b.type='button';b.textContent='Amoret · 备份';
    b.style.cssText='width:100%;padding:14px;border-radius:12px;background:#faeaf2;color:#67435a;border:1px solid #d7b0c3;margin:12px 0;font:inherit';
    b.onclick=()=>window.AmoretBackup.open();body.prepend(b);
  }
