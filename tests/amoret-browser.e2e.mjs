@@ -140,6 +140,24 @@ try{
  snapshot={name,data:Buffer.concat([Buffer.from([65,77,82,49,0]),iv,body])};
  const existing=await a.evaluate(()=>window.AmoretBackup.firstRestore());
  assert.equal(existing.state,'existing-local-data','existing device must not be overwritten');
+ // Exercise the older importer, which remaps the source session ID to a local ID.
+ const legacy=await openDevice('4'.repeat(32),false);
+ const localId=await legacy.evaluate(async json=>{
+   const id=String(SESSION_ID);
+   await window.ChatBackup.applyBackupToStorage(JSON.parse(json.replace(/^\uFEFF/,'')));
+   return id;
+ },payload);
+ assert.notEqual(localId,'amoret-e2e-fixture');
+ await legacy.reload({waitUntil:'domcontentloaded'});
+ await legacy.waitForFunction(id=>!!window.AmoretTextSyncAuto&&amoretLoadedSession===id,localId,{timeout:90000});
+ assert.deepEqual(await texts(legacy),['fixture history']);
+ // Automatic enrollment, not a second history import.
+ await legacy.evaluate(()=>window.AmoretBackup.maybeAutoSync());
+ await legacy.waitForFunction(()=>!!window.AmoretTextSyncAuto.configuration(),{},{timeout:30000});
+ const legacyConfig=await legacy.evaluate(()=>{window.AmoretTextSyncAuto.pause();return window.AmoretTextSyncAuto.configuration();});
+ assert.equal(legacyConfig.localSessionId,localId);
+ assert.equal(legacyConfig.conversation,'amoret-e2e-fixture');
+ assert.deepEqual(await texts(legacy),['fixture history']);
  const c=await openDevice('3'.repeat(32),false);
  const restored=await c.evaluate(()=>window.AmoretBackup.firstRestore());
  assert.equal(restored.state,'restored','pristine device must restore actual exported history');
@@ -158,6 +176,8 @@ try{
  await sync(b);await sync(a);await sync(b);await sync(a);
  assert.deepEqual((await texts(a)).sort(),['fixture history','phone message','desktop message'].sort());
  assert.deepEqual((await texts(b)).sort(),(await texts(a)).sort());
+ await legacy.evaluate(cfg=>window.AmoretTextSyncPilot.run('syncOnce',cfg),legacyConfig);
+ assert.deepEqual((await texts(legacy)).sort(),(await texts(a)).sort());
  assert.equal(rows.length,2);
  assert.ok(rows.every(r=>!r.envelope.includes('phone message')&&!r.envelope.includes('desktop message')));
  await action(a,'mutate',{id:idA,op:'favorite',value:true});await sync(a);await sync(b);
@@ -165,6 +185,8 @@ try{
  assert.ok((await texts(b)).includes('edited message'));
  await action(a,'mutate',{id:idA,op:'delete',value:null});await sync(a);await sync(b);
  assert.ok(!(await texts(b)).includes('edited message'));
+ await legacy.evaluate(cfg=>window.AmoretTextSyncPilot.run('syncOnce',cfg),legacyConfig);
+ assert.deepEqual((await texts(legacy)).sort(),['fixture history','desktop message'].sort());
  await b.reload({waitUntil:'domcontentloaded'});
  await b.waitForFunction(s=>!!window.AmoretTextSyncAuto&&(s==='acheron'?typeof amoretLoadedSession!=='undefined'&&!!amoretLoadedSession&&amoretLoadedSession===SESSION_ID:!!window.__eunoia?.db?.ready),site,{timeout:90000});
  assert.deepEqual((await texts(b)).sort(),['fixture history','desktop message'].sort());
