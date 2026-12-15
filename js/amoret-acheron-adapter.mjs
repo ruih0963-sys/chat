@@ -17,12 +17,13 @@ function same(m,p) {
     new Date(m.timestamp).getTime()===p.time && m.sender===p.sender && m.text===p.text && JSON.stringify(extraOf(m)??null)===JSON.stringify(p.extra??null) && JSON.stringify(quoteOf(m)??null)===JSON.stringify(p.quote??null);
 }
 // Pilot is explicitly bound to one already-restored conversation. A switch is a hard stop.
-export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=>{},getCards,persistCards,getProfile,persistProfile,getGroups,persistGroups}) {
-  const conversation=String(sessionId);
+export function createAcheronTextAdapter({sessionId,canonicalConversation=sessionId,getActive,persist,render=()=>{},getCards,persistCards,getProfile,persistProfile,getGroups,persistGroups}) {
+  const localSession=String(sessionId);
+  const conversation=String(canonicalConversation);
   if(!conversation || conversation.length>300)throw Error('Invalid session');
   function active() {
     const a=getActive();
-    if(!a || String(a.sessionId)!==conversation || !Array.isArray(a.messages) || !a.ready)
+    if(!a || String(a.sessionId)!==localSession || !Array.isArray(a.messages) || !a.ready)
       throw Error('Selected Acheron conversation is not ready');
     return a.messages;
   }
@@ -59,7 +60,7 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
     } else if(m._amoretSyncOrigin && m._amoretSyncOrigin!==event.messageId) {
       throw Error('Local message identity conflict');
     } else m._amoretSyncOrigin=event.messageId;
-    await persist(conversation,list); // not the send/reply path
+    await persist(localSession,list); // not the send/reply path
     try{if(active()===list)render();}catch(e){console.warn('[amoret sync render]',e);}
     return {localKey:localKey(conversation,m),inserted};
   }
@@ -78,7 +79,7 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
     else if(event.op==='recall'){
       m._amoretRecalled=true;m.type='system';m.text='一条消息已撤回';m.image=null;m.replyTo=null;
     }else return {missing:true};
-    await persist(conversation,list);
+    await persist(localSession,list);
     try{if(active()===list)render();}catch(e){console.warn('[amoret mutation render]',e);}
     return {localKey:k};
   }
@@ -90,7 +91,7 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
     active();if(!getCards||!persistCards)throw Error('Library adapter not configured');
     const cards=getCards();
     if(!cards.includes(text))cards.push(text);
-    await persistCards(conversation,cards);
+    await persistCards(localSession,cards);
   }
   async function validateCardChange(text,replacement){
     active();const cards=getCards();
@@ -104,15 +105,15 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
       if(getGroups&&persistGroups){
         const groups=getGroups();
         for(const g of groups)if(Array.isArray(g.items))g.items=g.items.flatMap(t=>t!==text?[t]:replacement===null?[]:[replacement]);
-        await persistGroups(conversation,groups);
+        await persistGroups(localSession,groups);
       }
     }
-    await persistCards(conversation,cards);
+    await persistCards(localSession,cards);
   }
   async function snapshotProfile(){active();return pickFields(SITE,getProfile());}
   async function applyProfile(field,value){
     active();if(!validField(SITE,field,value))throw Error('Unsupported profile field');
-    const profile=getProfile();profile[field]=value;await persistProfile(conversation,profile,field,value);
+    const profile=getProfile();profile[field]=value;await persistProfile(localSession,profile,field,value);
   }
   return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard,validateCardChange,applyCardChange}:{})});
 }
