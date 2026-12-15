@@ -67,7 +67,7 @@ const makeDevice=()=>{
  const adapter=createAcheronTextAdapter({sessionId:conversation,getActive:()=>({sessionId:conversation,messages,ready:true}),
    persist:async()=>{if(fail){fail=false;throw Error('flush failed');}}});
  let id=200;
- return {adapter,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
+ return {adapter,messages,send:text=>messages.push({id:id++,sender:'user',type:'normal',text,timestamp:new Date(2000)}),
    texts:()=>messages.map(x=>x.text),failNextSave:()=>{fail=true;}};
 };
 test('Acheron: two restored devices, simultaneous IDs, offline retry and durable cursor',()=>runTest(site,conversation,makeDevice));
@@ -76,4 +76,15 @@ test('Acheron: non-plain or wrong-session events must not write',async()=>{
  const p=await makeTextEvent({site,conversation,sender:'user',text:'<img>',time:2000,sourceId:'999'});
  await assert.rejects(d.adapter.apply(p),/Unsupported/);
  assert.equal(d.texts().length,1);
+});
+
+test('Acheron encrypted image/sticker exchange, no echo, unsafe URLs rejected',async()=>{
+ const net=await network(site),a=makeDevice(),b=makeDevice();
+ const cycle=d=>createTextSyncCycle({site,conversation,transport:net.transport(),adapter:d.adapter,journal:journal()});
+ const ac=cycle(a),bc=cycle(b);await ac.enroll();await bc.enroll();
+ const asset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=";
+ a.messages.push({id:301,sender:'user',type:'normal',text:'',image:asset,timestamp:new Date(3000),isSticker:true});
+ await ac.tick();await bc.tick();await bc.tick();
+ const m=b.messages.find(x=>x.id===301);assert.equal(m.image,asset);assert.equal(m.isSticker,true);assert.equal(net.rows.length,1);
+ await assert.rejects(makeTextEvent({site,conversation,sender:'user',text:'',time:4000,sourceId:'400',extra:{type:'image',asset:'data:image/svg+xml;base64,AAAA'}}),/Invalid/);
 });
