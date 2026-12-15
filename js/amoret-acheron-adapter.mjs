@@ -17,7 +17,7 @@ function same(m,p) {
     new Date(m.timestamp).getTime()===p.time && m.sender===p.sender && m.text===p.text && JSON.stringify(extraOf(m)??null)===JSON.stringify(p.extra??null) && JSON.stringify(quoteOf(m)??null)===JSON.stringify(p.quote??null);
 }
 // Pilot is explicitly bound to one already-restored conversation. A switch is a hard stop.
-export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=>{},getCards,persistCards,getProfile,persistProfile}) {
+export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=>{},getCards,persistCards,getProfile,persistProfile,getGroups,persistGroups}) {
   const conversation=String(sessionId);
   if(!conversation || conversation.length>300)throw Error('Invalid session');
   function active() {
@@ -92,10 +92,27 @@ export function createAcheronTextAdapter({sessionId,getActive,persist,render=()=
     if(!cards.includes(text))cards.push(text);
     await persistCards(conversation,cards);
   }
+  async function validateCardChange(text,replacement){
+    active();const cards=getCards();
+    if(cards.filter(t=>t===text).length!==1||(replacement!==null&&cards.includes(replacement)))throw Error('Ambiguous library card');
+  }
+  async function applyCardChange(text,replacement){
+    active();const cards=getCards(),i=cards.indexOf(text);
+    if(i>=0){
+      await validateCardChange(text,replacement);
+      if(replacement===null)cards.splice(i,1);else cards[i]=replacement;
+      if(getGroups&&persistGroups){
+        const groups=getGroups();
+        for(const g of groups)if(Array.isArray(g.items))g.items=g.items.flatMap(t=>t!==text?[t]:replacement===null?[]:[replacement]);
+        await persistGroups(conversation,groups);
+      }
+    }
+    await persistCards(conversation,cards);
+  }
   async function snapshotProfile(){active();return pickFields(SITE,getProfile());}
   async function applyProfile(field,value){
     active();if(!validField(SITE,field,value))throw Error('Unsupported profile field');
     const profile=getProfile();profile[field]=value;await persistProfile(conversation,profile);
   }
-  return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard}:{})});
+  return Object.freeze({snapshot,apply,applyMutation,...(getProfile&&persistProfile?{snapshotProfile,applyProfile}:{}),...(getCards&&persistCards?{snapshotCards,applyCard,validateCardChange,applyCardChange}:{})});
 }
