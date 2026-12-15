@@ -130,7 +130,7 @@ function initChatActionListeners() {
                 }
             });
 
-            DOMElements.chatContainer.addEventListener('click', (e) => {
+            DOMElements.chatContainer.addEventListener('click', async (e) => {
 
                 if (isBatchFavoriteMode) {
                     const wrapper = e.target.closest('.message-wrapper');
@@ -161,6 +161,11 @@ function initChatActionListeners() {
                     const message = messages.find(m => m.id === messageId);
                     
                     if (message) {
+                        try{
+                            if(await window.AmoretSyncMutate?.(messageId,'favorite',!message.favorited)){
+                                showNotification(message.favorited?'已收藏':'已取消收藏','success',1500);_hideAllActions();return;
+                            }
+                        }catch(e){showNotification('同步收藏暂未完成：'+e.message,'warning',3500);return;}
                         message.favorited = !message.favorited;
                         
                         showNotification(message.favorited ? '已收藏': '已取消收藏', 'success', 1500);
@@ -257,8 +262,15 @@ if (target.classList.contains('delete-btn')) {
     if (confirm('确定要删除这条消息吗？')) {
         const index = messages.findIndex(m => m.id === messageId);
         if (index > -1) {
+            try{
+                if(await window.AmoretSyncMutate?.(messageId,'delete',null)){
+                    showNotification('消息已删除','success');return;
+                }
+            }catch(e){showNotification('同步删除暂未完成：'+e.message,'warning',3500);return;}
             const savedScrollTop = DOMElements.chatContainer.scrollTop;
-            messages.splice(index, 1); 
+            const currentIndex=messages.findIndex(m=>m===message);
+            if(currentIndex<0)return;
+            messages.splice(currentIndex, 1); 
             throttledSaveData(); 
             renderMessages(true);
             requestAnimationFrame(() => {
