@@ -18,7 +18,7 @@ const claims=new Map();
 const contexts=[];
 const errors=[];
 let cloudUnavailable=false,snapshot=null;
-const cors={'access-control-allow-origin':'*','access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'authorization,apikey,content-type,prefer','content-type':'application/json'};
+const cors={'access-control-allow-origin':new URL(url).origin,'access-control-allow-methods':'GET,POST,OPTIONS,DELETE','access-control-allow-headers':'authorization,apikey,content-type,prefer,x-upsert,cache-control','access-control-max-age':'600','vary':'Origin','content-type':'application/json'};
 const vendor={
  '/ajax/libs/localforage/1.10.0/localforage.min.js':join(deps,'node_modules/localforage/dist/localforage.min.js'),
  '/ajax/libs/jszip/3.10.1/jszip.min.js':join(deps,'node_modules/jszip/dist/jszip.min.js')
@@ -29,7 +29,7 @@ async function mock(route){
  if(u.hostname==='cdnjs.cloudflare.com'&&vendor[u.pathname])return route.fulfill({body:await readFile(vendor[u.pathname]),contentType:'application/javascript'});
  if(!u.hostname.endsWith('.supabase.co'))return route.abort();
  const reply=(body,status=200)=>route.fulfill({status,headers:cors,body:JSON.stringify(body)});
- if(request.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+ if(request.method()==='OPTIONS')return route.fulfill({status:200,headers:{...cors,'access-control-allow-headers':request.headers()['access-control-request-headers']||cors['access-control-allow-headers']},body:''});
  if(cloudUnavailable)return reply({message:'simulated offline'},503);
  const body=request.method()==='POST'?request.postDataJSON():null;
  if(u.pathname==='/rest/v1/amoret_sync_events'){
@@ -203,6 +203,7 @@ try{
  // Checkpoint from the legacy installation includes the original canonical
  // stream and a still-pending mutation. Recover it in a fresh device.
  await legacy.evaluate(cfg=>window.AmoretTextSyncPilot.run('mutate',cfg,{id:100,op:'edit',value:'queued checkpoint edit'}),legacyConfig);
+ await legacy.waitForFunction(()=>{const w=document.getElementById('welcome-animation');return !w||w.classList.contains('hidden')||w.style.display==='none';},{},{timeout:30000});
  const queuedPayload=await legacy.evaluate(async uid=>(await window.__amoretBuildBackupBlob(uid)).text(),uid);
  const decoded=JSON.parse(queuedPayload.replace(/^\uFEFF/,''));
  const cp=decoded.amoretCheckpoint;
