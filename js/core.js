@@ -3592,7 +3592,7 @@ function amoretGuardedLocalReply(sid,source,wasRemote=false) {
         return;
     }
     const identity=[String(sid),String(source.id),new Date(source.timestamp).getTime(),source.sender,source.text];
-    window.AmoretTextSyncAuto?.reply(identity,()=>simulateReply(),
+    window.AmoretTextSyncAuto?.queueReply(identity,{id:String(source.id),time:new Date(source.timestamp).getTime()},()=>simulateReply(),
         ()=>SESSION_ID===sid&&amoretLoadedSession===sid&&messages.includes(source))
         .catch(amoretGuardError);
 }
@@ -3606,6 +3606,14 @@ import('./amoret-sync-controller.mjs').then(({createPilotController})=>{
             return window.AmoretBackup.withSyncTransport(({userId})=>({userId,conversation}));
         },
         isCurrent:c=>!!SESSION_ID&&amoretLoadedSession===SESSION_ID&&String(SESSION_ID)===c.conversation,
+        resolveReply:async(task,c)=>{
+            const {claimKey}=await import('./amoret-reply-claims.mjs');
+            const source=messages.find(m=>String(m.id)===task.source.id&&new Date(m.timestamp).getTime()===task.source.time&&m.sender==='user');
+            if(!source||source.image||source.replyTo||source.type!=='normal')return null;
+            const identity=[c.conversation,String(source.id),task.source.time,source.sender,source.text];
+            if(await claimKey('reply',identity)!==task.claimKey)return null;
+            return {valid:()=>String(SESSION_ID)===c.conversation&&amoretLoadedSession===SESSION_ID&&messages.includes(source)&&source.text===identity[4],run:()=>simulateReply()};
+        },
         run:(action,c)=>window.AmoretTextSyncPilot.run(action,c)
     });
     window.AmoretTextSyncAuto=controller;
