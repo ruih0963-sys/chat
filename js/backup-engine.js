@@ -191,6 +191,8 @@
 
     function shouldSkipKeyGroupChat(key, flags) {
         if (!key) return true;
+        // Device-local sync enrollment and pending reply tasks must never migrate via legacy backup.
+        if (key.startsWith('amoret-text-sync-auto-v1:')) return true;
         if (key.startsWith('annHeaderBg_')) return true;
         if (key.indexOf('dg_header_bg') !== -1 || key.indexOf('dg_overlay_bg') !== -1) return true;
         var patterns = buildModuleSkipPatterns(flags || {});
@@ -508,6 +510,7 @@
 
         for (var k in lsRaw) {
             if (!Object.prototype.hasOwnProperty.call(lsRaw, k)) continue;
+            if (k.startsWith('amoret-text-sync-auto-v1:')) continue;
             var targetLsKey = needRemap ? remapLfKey(k, backupSid, curSid, appPfx) : k;
             try {
                 var lsv = processLocalStorageValueForImport(lsRaw[k], mediaStore);
