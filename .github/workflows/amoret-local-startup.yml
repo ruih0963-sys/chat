@@ -40,8 +40,22 @@ jobs:
   live-http:
     runs-on: ubuntu-latest
     steps:
-      - name: Check production URL and JavaScript
+      - uses: actions/checkout@v4
+      - name: Check deployed page and reply scripts
         run: |
-          curl -fLsS --max-time 30 -o /tmp/index.html -w 'index HTTP %{http_code}\n' https://ruih0963-sys.github.io/chat/
-          curl -fLsS --max-time 30 -o /tmp/core.js -w 'core HTTP %{http_code}\n' https://ruih0963-sys.github.io/chat/js/core.js?v=20261215-local1
+          site=https://ruih0963-sys.github.io/chat
+          for attempt in {1..30}; do
+            if curl -fsSL --max-time 15 "$site/?v=$GITHUB_SHA" -o /tmp/index.html &&
+               cmp -s index.html /tmp/index.html; then
+              for script in js/core.js js/features/throw-egg.js; do
+                src=$(grep -o "${script}?v=[A-Za-z0-9-]*" index.html)
+                curl -fsSL --retry 3 --max-time 30 "$site/$src" -o /tmp/live.js
+                cmp "$script" /tmp/live.js
+                echo "Verified $src"
+              done
+              break
+            fi
+            if [ "$attempt" = 30 ]; then echo "Pages did not publish this version"; exit 1; fi
+            sleep 10
+          done
           curl -fLsS --max-time 30 -o /tmp/local.mjs -w 'module HTTP %{http_code} MIME %{content_type}\n' https://ruih0963-sys.github.io/chat/js/amoret-local-only.mjs?v=20261215-local1

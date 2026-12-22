@@ -128,6 +128,46 @@ async function add(page,txt){
 async function texts(page){
  return page.evaluate(s=>s==='acheron'?messages.map(m=>m.text):window.__eunoia.db.prepare('SELECT text FROM chat_messages ORDER BY id').all().map(r=>r.text),site);
 }
+async function checkTyping(page){
+ // Drive real send/receipt timers on the isolated browser's clock.
+ await page.clock.install();
+ await page.clock.pauseAt(new Date(Date.now()+2000));
+ async function after(ms,count,shown,label){
+  await page.clock.runFor(ms);
+  const state=await page.evaluate(()=>({
+   count:messages.filter(m=>m.text==='fixture reply').length,
+   shown:getComputedStyle(document.getElementById('typing-indicator-wrapper')).display!=='none'
+  }));
+  assert.deepEqual(state,{count,shown},label);
+ }
+ await page.evaluate(()=>{
+  window.originalRandom=Math.random;
+  Math.random=()=>0.5;
+  Object.assign(settings,{replyDelayMin:400,replyDelayMax:400,typingIndicatorEnabled:true,
+   allowReadNoReply:false,readNoReplyChance:1,combineReplyCards:false,autoCollectCardsEnabled:false});
+  customReplies=['fixture reply'];
+  sendMessage('first');
+  settings.allowReadNoReply=true;
+  sendMessage('second');
+ });
+ await after(3000,0,false,'cancelled by read without reply');
+ assert.equal(await page.evaluate(()=>messages.at(-1).status),'read');
+
+ await page.evaluate(()=>{settings.allowReadNoReply=false;sendMessage('normal');});
+ await after(550,0,true,'scheduled reply');
+ await after(700,1,false,'finished reply');
+ await page.evaluate(()=>{Math.random=()=>0.8;simulateReply();});
+ await after(500,2,true,'still composing the second message');
+ await after(400,3,true,'last message is fading out');
+ await page.evaluate(()=>{Math.random=()=>0.5;simulateReply();});
+ await after(300,3,true,'previous fade must not hide a new reply');
+ await after(500,4,false,'overlapping replies finished');
+ await page.evaluate(()=>{customReplies=[];sendMessage('no cards');});
+ await after(800,4,false,'empty library');
+ await page.evaluate(()=>{Math.random=window.originalRandom;delete window.originalRandom;});
+ await page.clock.resume();
+ console.log('PASS: typing clears after cancel, delivery, overlapping rounds and empty replies');
+}
 async function sync(page){return action(page,'syncOnce');}
 try{
  const page=await openDevice('1'.repeat(32));
@@ -140,6 +180,7 @@ try{
  assert.deepEqual(await texts(page),['fixture history']);
  assert.equal(await page.evaluate(()=>window.AmoretTextSyncAuto.managed()),false);
  assert.equal(await page.evaluate(()=>localStorage.getItem('amoret-text-sync-auto-v1:acheron')),null);
+ if(site==='acheron')await checkTyping(page);
  await page.evaluate(()=>window.AmoretBackup.open());
  await page.getByText('立即备份',{exact:true}).waitFor({timeout:15000});
  assert.equal(await page.getByText('双设备同步（试验版）',{exact:true}).count(),0);

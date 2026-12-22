@@ -2332,7 +2332,6 @@ const addMessage = (message) => {
             if (typeof playSound === 'function') playSound('partner_poke');
             // 不在主聊天页（后台/弹窗/情侣空间……）时提示一下：后台弹系统通知，应用内弹横条
             if (typeof window._notifyPartnerEvent === 'function') window._notifyPartnerEvent('拍了拍你', _pokeMsgId);
-            (function(){try{if(window._typingIndicatorAutoHideTimer){clearTimeout(window._typingIndicatorAutoHideTimer);window._typingIndicatorAutoHideTimer=null;}}catch(e){}var _tiW=document.getElementById('typing-indicator-wrapper');if(_tiW){var _tiInner=_tiW.querySelector('.typing-indicator');if(_tiInner){_tiInner.classList.add('hiding');setTimeout(function(){_tiW.style.display='none';if(_tiInner)_tiInner.classList.remove('hiding');},240);}else{_tiW.style.display='none';}}})();
         };
 
         // 输入框高度动态测量——不管清空还是有内容，统一走这一个函数，不再写死具体像素值。
@@ -2553,6 +2552,46 @@ if (!isBatchMode && type === 'normal') {
             ro.observe(inputArea);
         })();
 
+        // 只有已排定、还没送达的文字回复占用提示条。多轮回复可以重叠。
+        const typingReplyTimers = new Set();
+        let typingFadeTimer = null;
+
+        function showTypingIndicator() {
+            if (!settings.typingIndicatorEnabled) return;
+            clearTimeout(typingFadeTimer);
+            const tiWrapper = document.getElementById('typing-indicator-wrapper');
+            const tiLabel = document.getElementById('typing-indicator-label');
+            const tiAvatar = document.getElementById('typing-indicator-avatar');
+            if (tiLabel) tiLabel.textContent = (settings.partnerName || '对方') + ' 正在输入';
+            if (tiWrapper) {
+                tiWrapper.querySelector('.typing-indicator')?.classList.remove('hiding');
+                positionTypingIndicator();
+                tiWrapper.style.display = 'block';
+            }
+            if (tiAvatar) {
+                const partnerImg = DOMElements.partner.avatar.querySelector('img');
+                tiAvatar.innerHTML = partnerImg ? `<img src="${partnerImg.src}">` : '<i class="fas fa-user"></i>';
+            }
+            // 判断标准不是"在不在历史浏览模式"，而是"用户现在实际有没有停在底部"——
+            // 哪怕没有搜索/跳转，正常聊天时手指往上划了一点，也一样不该被强行拽回去
+            if (_isCaughtUpToLatest() && DOMElements.chatContainer) {
+                DOMElements.chatContainer.scrollTop = DOMElements.chatContainer.scrollHeight;
+            }
+        }
+
+        function finishTypingReply(timer) {
+            typingReplyTimers.delete(timer);
+            if (typingReplyTimers.size) return;
+            const wrapper = document.getElementById('typing-indicator-wrapper');
+            if (!wrapper || wrapper.style.display !== 'block') return;
+            const indicator = wrapper.querySelector('.typing-indicator');
+            indicator?.classList.add('hiding');
+            typingFadeTimer = setTimeout(() => {
+                wrapper.style.display = 'none';
+                indicator?.classList.remove('hiding');
+            }, 240);
+        }
+
         // 通用：触发"模拟用户发了消息后的延迟回复"机制
         //   isUserMessage: true 表示真实有用户消息（默认），false 表示陪伴页点击触发（不存在的虚拟消息）
         //   返回 true 表示已排队等待回复，false 表示被"已读不回"概率拦截
@@ -2589,23 +2628,7 @@ if (!isBatchMode && type === 'normal') {
 
             if (shouldIgnore) return false;
 
-            // 显示 typing
-            if (settings.typingIndicatorEnabled) {
-                const tiWrapper = document.getElementById('typing-indicator-wrapper');
-                const tiLabel = document.getElementById('typing-indicator-label');
-                const tiAvatar = document.getElementById('typing-indicator-avatar');
-                if (tiLabel) tiLabel.textContent = (settings.partnerName || '对方') + ' 正在输入';
-                if (tiWrapper) {
-                    positionTypingIndicator();
-                    tiWrapper.style.display = 'block';
-                }
-                if (tiAvatar) {
-                    const partnerImg = DOMElements.partner.avatar.querySelector('img');
-                    tiAvatar.innerHTML = partnerImg ? `<img src="${partnerImg.src}">` : '<i class="fas fa-user"></i>';
-                }
-                if (_isCaughtUpToLatest() && DOMElements.chatContainer) DOMElements.chatContainer.scrollTop = DOMElements.chatContainer.scrollHeight;
-            }
-
+            // 等待期间仍可能被下一条消息取消，确认要发送文字后再显示提示。
             // 排队回复
             const amoretReplySession = SESSION_ID;
             const amoretReplySource = isUserMessage ? messages.slice().reverse().find(m => m.sender === 'user') : null;
@@ -2620,26 +2643,6 @@ if (!isBatchMode && type === 'normal') {
         };
 
         window.simulateReply = function() {
-            function showTypingIndicator() {
-                if (!settings.typingIndicatorEnabled) return;
-                const tiWrapper = document.getElementById('typing-indicator-wrapper');
-                const tiLabel = document.getElementById('typing-indicator-label');
-                const tiAvatar = document.getElementById('typing-indicator-avatar');
-                if (tiLabel) tiLabel.textContent = (settings.partnerName || '对方') + ' 正在输入';
-                if (tiWrapper) { 
-                    positionTypingIndicator(); 
-                    tiWrapper.style.display = 'block'; 
-                }
-                if (tiAvatar) {
-                    const partnerImg = DOMElements.partner.avatar.querySelector('img');
-                    tiAvatar.innerHTML = partnerImg ? `<img src="${partnerImg.src}">` : '<i class="fas fa-user"></i>';
-                }
-                // 判断标准不是"在不在历史浏览模式"，而是"用户现在实际有没有停在底部"——
-                // 哪怕没有搜索/跳转，正常聊天时手指往上划了一点，也一样不该被强行拽回去
-                if (_isCaughtUpToLatest()) {
-                    DOMElements.chatContainer.scrollTop = DOMElements.chatContainer.scrollHeight;
-                }
-            }
             let changed = false;
             messages.forEach(msg => {
                 if (msg.sender === 'user' && msg.status !== 'read') {
@@ -2714,8 +2717,6 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                 return;
             }
 
-            // 确认有可用回复后再展示“正在输入中”，避免空转
-            showTypingIndicator();
             let delay = 0;
             // 陪伴页静默触发时不引用用户消息（陪伴中的触发不是用户发了某条具体消息）
             const recentUserMsgs = (settings.replyEnabled && !window._companionSilentTrigger)
@@ -2798,7 +2799,7 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
             for (let i = 0; i < replyCount; i++) {
                 const delayRange = settings.replyDelayMax - settings.replyDelayMin;
                 delay += settings.replyDelayMin + Math.random() * delayRange;
-                setTimeout(() => {
+                const timer = setTimeout(() => {
                     try {
                     const replyPool = replyPoolOnce;
                     // 被屏蔽或无效项直接换下一个，尽量保证每次都产出可用回复
@@ -2821,10 +2822,7 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                             }
                         }
                     }
-                    if (!replyText && i === replyCount - 1) {
-                        (function(){try{if(window._typingIndicatorAutoHideTimer){clearTimeout(window._typingIndicatorAutoHideTimer);window._typingIndicatorAutoHideTimer=null;}}catch(e){}var _tiW=document.getElementById('typing-indicator-wrapper');if(_tiW){var _tiInner=_tiW.querySelector('.typing-indicator');if(_tiInner){_tiInner.classList.add('hiding');setTimeout(function(){_tiW.style.display='none';if(_tiInner)_tiInner.classList.remove('hiding');},240);}else{_tiW.style.display='none';}}})();
-                        return;
-                    }
+                    if (!replyText && i === replyCount - 1) return;
 
                     let disabledStickerItems = new Set();
                     try {
@@ -2908,43 +2906,15 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
                             playSound('message');
                         }, 300 + Math.random() * 400);
                     }
-
-                    if (i === replyCount - 1) {
-                        (function() {
-                            try {
-                                if (window._typingIndicatorAutoHideTimer) {
-                                    clearTimeout(window._typingIndicatorAutoHideTimer);
-                                    window._typingIndicatorAutoHideTimer = null;
-                                }
-                            } catch (e) {}
-                            var _tiW = document.getElementById('typing-indicator-wrapper');
-                            if (_tiW) {
-                                var _tiInner = _tiW.querySelector('.typing-indicator');
-                                if (_tiInner) {
-                                    _tiInner.classList.add('hiding');
-                                    setTimeout(function() {
-                                        _tiW.style.display = 'none';
-                                        if (_tiInner) _tiInner.classList.remove('hiding');
-                                    }, 240);
-                                } else {
-                                    _tiW.style.display = 'none';
-                                }
-                            }
-                        })();
-                    }
                     } catch (e) {
                         console.error('[simulateReply] 渲染/回填出错:', e);
-                        // 机制性兜底：出错时至少让“正在输入中”消失，避免假死
-                        try {
-                            (function(){
-                                try { if (window._typingIndicatorAutoHideTimer) { clearTimeout(window._typingIndicatorAutoHideTimer); window._typingIndicatorAutoHideTimer = null; } } catch (e2) {}
-                                var _tiW2 = document.getElementById('typing-indicator-wrapper');
-                                if (_tiW2) _tiW2.style.display = 'none';
-                            })();
-                        } catch (e2) {}
+                    } finally {
+                        finishTypingReply(timer);
                     }
                 }, delay);
+                typingReplyTimers.add(timer);
             }
+            showTypingIndicator();
         }
 
 function showModal(modalElement, focusElement = null) {

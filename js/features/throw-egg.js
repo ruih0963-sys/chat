@@ -459,16 +459,8 @@
   }
 
   // ---------- 梦角扔（由 simulateReply 里的 3% 判定调用） ----------
-  function hideTypingIndicator() {
-    try {
-      if (window._typingIndicatorAutoHideTimer) { clearTimeout(window._typingIndicatorAutoHideTimer); window._typingIndicatorAutoHideTimer = null; }
-      const w = document.getElementById('typing-indicator-wrapper');
-      if (w) w.style.display = 'none';
-    } catch (e) {}
-  }
   function partnerThrow(itemId) {
     const item = ITEMS.find(function (i) { return i.id === itemId; }) || ITEMS[Math.floor(Math.random() * ITEMS.length)];
-    hideTypingIndicator();
     const fromEl = nearestChatAvatar('received', 'partner-avatar');
     const toEl = nearestChatAvatar('sent', 'my-avatar');
     const done = function () { shake(toEl); recordThrow('partner', item); };
