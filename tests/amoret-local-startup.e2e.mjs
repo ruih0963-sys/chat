@@ -162,8 +162,14 @@ async function checkTyping(page){
  await page.evaluate(()=>{Math.random=()=>0.5;simulateReply();});
  await after(300,3,true,'previous fade must not hide a new reply');
  await after(500,4,false,'overlapping replies finished');
+ // A second delivery can overlap a first one before fading even starts.
+ await page.evaluate(()=>simulateReply());
+ await after(350,4,true,'first round started');
+ await page.evaluate(()=>simulateReply());
+ await after(330,5,true,'another round is still pending');
+ await after(400,6,false,'both rounds delivered');
  await page.evaluate(()=>{customReplies=[];sendMessage('no cards');});
- await after(800,4,false,'empty library');
+ await after(800,6,false,'empty library');
  await page.evaluate(()=>{Math.random=window.originalRandom;delete window.originalRandom;});
  await page.clock.resume();
  console.log('PASS: typing clears after cancel, delivery, overlapping rounds and empty replies');
